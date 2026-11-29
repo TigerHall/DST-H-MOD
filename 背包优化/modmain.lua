@@ -306,9 +306,6 @@ local function enhance_backpack(inst, prefab)
       -- ⭐ 优先目标：玩家当前打开着的六色月眼空间（格子优化 mod 适配）。
       -- 没打开任何月眼容器 → pocket=nil → 全部兜底回背包（原逻辑不变）。
       local pocket, pocket_key = GetOpenedPocketContainer(owner)
-      print("[hpack][pocketpick] --DIAG prefab=" .. tostring(inst.prefab)
-        .. " owner=" .. tostring(owner ~= nil and owner.userid or "nil")
-        .. " open_pocket=" .. tostring(pocket_key or "none"))
 
       local ents = TheSim:FindEntities(x, 0, z, 6.6, must_tags, cant_tags) -- 修正Y轴为0（地面）
       for _, ent in ipairs(ents) do
@@ -329,8 +326,6 @@ local function enhance_backpack(inst, prefab)
           else
             container:GiveItem(taken_item)
           end
-          print("[hpack][pocketpick] --DIAG item=" .. tostring(ent.prefab)
-            .. " x" .. tostring(take) .. " -> " .. stored_in)
           targets[ent.prefab] = targets[ent.prefab] - take
 
           if targets[ent.prefab] <= 0 then

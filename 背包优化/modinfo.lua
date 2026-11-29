@@ -2,7 +2,7 @@
 local L = locale ~= "zh" and locale ~= "zhr"
 
 name = L and "H-Enhanced backpack" or "H-背包强化"
-version = "1.8"
+version = "1.9"
 description = L
     and
     ("V" ..
