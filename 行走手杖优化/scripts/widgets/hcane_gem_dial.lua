@@ -1,4 +1,5 @@
--- H-手杖七项宝石轮盘（6 宝石 + 1「鬼魂/灯泡」总开关）
+-- H-手杖七项宝石轮盘（6 宝石 + 1「彩虹宝石」总开关）
+-- 6.2.2：总开关项（顶部）改用彩虹宝石贴图——开=炫彩 / 关=普通贴图。
 -- ⭐ 5.6.26：tooltip 一律只留左键图标；提示热区缩到单个图标略小；
 --   tooltip 随鼠标移到当前 hover 的扇区位置（不再是整圈大热区）。
 -- ⭐ 5.6.24：
@@ -8,10 +9,8 @@
 --   ① 恢复单环半圆（5.6.22 双环视觉乱、角度扇区与图标位置对不上）；
 --   ② 修 tooltip：active 变化后即使鼠标不动也重刷，激活态只显示左键图标。
 -- ⭐ 5.6.22：解锁差距拉大（未解锁 0.32 暗 / 已解锁满亮+常驻白光 0.3 / 选中·hover 0.8）。
--- ⭐ 5.6.20：
---   ① none 项只显示「目标状态」单字形：当前开→鬼魂（点它变关）、当前关→灯泡（点它变开）；
---      中心状态格显示「当前状态」，轮盘 none 与其相反，二者左键都切同一总开关。
---   ② hover 恢复放大（5.6.19 误删）；tooltip 精简为「左键 点击激活对应宝石」。
+-- ⭐ 5.6.20：hover 恢复放大（5.6.19 误删）；tooltip 精简为「左键 点击激活对应宝石」。
+--    ⚠️ 6.2.2 起 none 项改用彩虹宝石贴图：开=炫彩 / 关=普通；左键仍切总开关。
 --   ③ 未解锁宝石仍显示图标（暗灰）而不是全黑消失。
 -- ⭐ 5.6.19：上半圆 7 扇形命中；顺序红蓝紫-none-黄绿橙；四态配色。
 -- ⚠️ 不用 SetModFocus（会连 WASD 一起禁掉）；穿透由 modmain 的
@@ -20,15 +19,13 @@
 
 local Widget = require("widgets/widget")
 local Image = require("widgets/image")
-local Text = require("widgets/text")
 
 local active_dial = nil
 
-local GLYPH_OFF = "\243\176\128\137"  -- 󰀉 U+F0009 鬼魂 = 关
-local GLYPH_ON  = "\243\176\128\143"  -- 󰀏 U+F000F 灯泡 = 开
+local RAINBOW_GEM_TEX = "opalpreciousgem.tex"  -- 官方彩虹宝石（总开关项贴图）
 
 -- i=1 正左(180°) → i=4 正上(90°) → i=7 正右(0°)
--- 从左到右：红、蓝、紫、鬼魂/灯泡、黄、绿、橙
+-- 从左到右：红、蓝、紫、彩虹宝石(总开关)、黄、绿、橙
 -- ⭐ 5.6.24：5.6.22 交错双环视觉乱、角度扇区与图标位置对不上 → 单环半圆；
 --   半径 82→104 让 7 项间距更宽松，hover 恢复向外放大（只放大不改位置）。
 local GEMS = {
@@ -38,9 +35,9 @@ local GEMS = {
       label = "蓝宝石 · 冰弹冰冻 / 右键熄灭", glow = { 0.3, 0.6, 1 } },
     { key = "purple", tex = "purplegem.tex", name = "紫宝石", short = "传送", enabled = true,
       label = "紫宝石 · 传送 / 落雷", glow = { 0.65, 0.3, 0.8 } },
-    { key = "none",   name = "总开关", short = "鬼魂/灯泡", enabled = true, none = true,
-      label = "鬼魂=关 · 灯泡=开（左键切换多功能）", glow = { 1, 1, 0.85 },
-      glyph = true },  -- 单字形项：显示点击后的「目标状态」
+    { key = "none",   name = "总开关", short = "彩虹宝石", enabled = true, none = true,
+      tex = RAINBOW_GEM_TEX,
+      label = "彩虹宝石炫彩=开 · 普通=关（左键切换多功能）", glow = { 1, 1, 1 } },
     { key = "yellow", tex = "yellowgem.tex", name = "黄宝石", short = "照明", enabled = true,
       label = "黄宝石 · 照明", glow = { 0.87, 0.82, 0.27 } },
     { key = "green",  tex = "greengem.tex",  name = "绿宝石", short = "拆解", enabled = true,
@@ -59,7 +56,6 @@ local GEM_SCALE = 0.68            -- 整体放大，配合解锁白光更明显
 local HOVER_SCALE = 0.9           -- hover 进一步放大
 local GEM_RADIUS = 104            -- 5.6.24 单环半圆半径加大（82→104），7 项间距更宽松
 local FAN_OUTER_RADIUS = GEM_RADIUS + 40        -- 外边界，覆盖图标且留余量，扇区命中够大
-local GLYPH_SIZE = 52             -- none 项单字形字号（只有鬼魂或灯泡）
 local TOOLTIP_SIZE = 40           -- 5.6.26：tooltip 热区略小于宝石图标（图标约 43px）
 
 -- 5.6.26：7 扇区均分——图标中心 i=1 正左 180° → i=4 正上 90° → i=7 正右 0°，
@@ -136,36 +132,18 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
         local ang = math.pi - (i - 1) * (math.pi / (#GEMS - 1))
         local dx, dy = math.cos(ang), math.sin(ang)
         local x, y = dx * GEM_RADIUS, dy * GEM_RADIUS
-        local img
-        if gem.none then
-            -- 5.6.20：单字形 = 点击后的「目标状态」
-            --   当前总开关开 → 显示鬼魂（点它变关）；当前关 → 显示灯泡（点它变开）。
-            --   手杖状态格显示「当前状态」，二者语义相反，互相示意可切换。
-            img = self.wheel:AddChild(Text(NEWFONT, GLYPH_SIZE, GLYPH_ON))
-            img:SetString(GLYPH_ON)
-            img:SetClickable(false)
-            img._is_text = true
-            img._is_none = true
-        else
-            local atlas = GetInventoryItemAtlas(gem.tex) or "images/inventoryimages1.xml"
-            img = self.wheel:AddChild(Image(atlas, gem.tex))
-        end
+        -- 6.2.2：none 项也用 Image（彩虹宝石贴图），不再用 DST 字形（字形着色不可靠）
+        local atlas = GetInventoryItemAtlas(gem.tex) or "images/inventoryimages.xml"
+        local img = self.wheel:AddChild(Image(atlas, gem.tex))
+        if gem.none then img._is_none = true end
         img:SetScale(GEM_SCALE)
         img:SetPosition(x, y)
         img:SetClickable(false)
-        -- 激活发光层：Image 用 Additive；none 用同字形提亮
-        local glow
+        -- 激活发光层：Additive 同图；none 项开时才显示（炫彩由 OnUpdate 接管）
         local c = gem.glow or { 1, 1, 1 }
-        if gem.none then
-            glow = img:AddChild(Text(NEWFONT, GLYPH_SIZE, GLYPH_ON))
-            glow:SetString(GLYPH_ON)
-            glow:SetColour(1, 1, 1, 1)
-        else
-            local atlas = GetInventoryItemAtlas(gem.tex) or "images/inventoryimages1.xml"
-            glow = img:AddChild(Image(atlas, gem.tex))
-            glow:SetBlendMode(BLENDMODE.Additive)
-            glow:SetTint(c[1], c[2], c[3], 1)
-        end
+        local glow = img:AddChild(Image(atlas, gem.tex))
+        glow:SetBlendMode(BLENDMODE.Additive)
+        glow:SetTint(c[1], c[2], c[3], 1)
         glow:SetClickable(false)
         glow:Hide()
         img._glow = glow
@@ -239,8 +217,8 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     end)
 
     -- ⭐ 5.6.21 左键语义：
-    --   · 扇形宝石/鬼魂项：第一下 = 切到该项状态（不动总开关）；
-    --     已在该状态再点 = 切该状态下的总开关（宝石与鬼魂逻辑一致）。
+    --   · 扇形宝石/灯泡项：第一下 = 切到该项状态（不动总开关）；
+    --     已在该状态再点 = 切该状态下的总开关（宝石与灯泡逻辑一致）。
     --   · 轮盘中心：只切总开关，绝不改法杖状态。
     --   · 右键完全不处理，交给法杖能力。
     self._mousebtn = TheInput:AddMouseButtonHandler(function(button, down, x, y)
@@ -267,9 +245,9 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     self:_BindNetListeners()
     self:RefreshVisual()
 
-    self._cane_check_task = self.inst:DoPeriodicTask(0.5, function()
-        if self.inst ~= nil and self.inst:IsValid() then self:_CheckHasCane() end
-    end)
+    -- ⭐ 6.2.4：轮盘显隐改 equip/unequip 事件驱动，删 0.5s 状态轮询。
+    --   官方 inventory_classified 在 equips[dirty] 更新后才向 ThePlayer push equip/unequip，
+    --   事件到达时 GetEquippedItem 已是新值；监听在 _BindNetListeners 就绪后一并挂上。
     self:_CheckHasCane()
 
     self.inst:ListenForEvent("onremove", function()
@@ -277,7 +255,6 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
         self:StopUpdating()
         if self._hover_handler then self._hover_handler:Remove(); self._hover_handler = nil end
         if self._mousebtn then self._mousebtn:Remove(); self._mousebtn = nil end
-        if self._cane_check_task then self._cane_check_task:Cancel(); self._cane_check_task = nil end
     end)
 end)
 
@@ -317,17 +294,26 @@ function GemDial:OnUpdate(dt)
         self:SetPosition((p.x - pp.x) * s.x, (p.y - pp.y) * s.y, 0)
     end
 
-    -- 炫彩：选中 + 总开关开 → 色相循环（只着色 active 项，不跑全量刷新）
+    -- 炫彩：总开关开 → 顶部彩虹宝石 + 选中宝石跑色相循环（不跑全量刷新）
     self._hue_time = self._hue_time + dt
-    if self._multi_active and self._active ~= "" then
-        local i = GEM_BY_KEY[self._active]
-        local img = i ~= nil and self._gem_buttons[i] or nil
-        if img ~= nil and not img._is_none then
-            local h = self._hue_time * 2 * math.pi / 1.6
-            local r = (math.sin(h) + 1) / 2
-            local g = (math.sin(h + 2.094) + 1) / 2
-            local b = (math.sin(h + 4.189) + 1) / 2
-            set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, 1)
+    if self._multi_active then
+        local h = self._hue_time * 2 * math.pi / 1.6
+        local r = (math.sin(h) + 1) / 2
+        local g = (math.sin(h + 2.094) + 1) / 2
+        local b = (math.sin(h + 4.189) + 1) / 2
+        for _, img in ipairs(self._gem_buttons) do
+            if img._is_none then
+                set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, 1)
+                if img._glow then img._glow:SetTint(r, g, b, 1) end
+                break
+            end
+        end
+        if self._active ~= "" then
+            local i = GEM_BY_KEY[self._active]
+            local img = i ~= nil and self._gem_buttons[i] or nil
+            if img ~= nil and not img._is_none then
+                set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, 1)
+            end
         end
     end
 end
@@ -418,6 +404,9 @@ function GemDial:_BindNetListeners()
     if cls._hcane_multi_active ~= nil then
         self.inst:ListenForEvent("hcaneMultiActiveDirty", function() self:RefreshStateFromNetvar() end, cls)
     end
+    -- ⭐ 6.2.4：装备/卸下手杖时驱动轮盘显隐（替代 0.5s 轮询；事件晚于 netvar 落地）。
+    self.inst:ListenForEvent("equip", function() self:_CheckHasCane() end, owner)
+    self.inst:ListenForEvent("unequip", function() self:_CheckHasCane() end, owner)
     self:RefreshStateFromNetvar()
 end
 
@@ -439,18 +428,15 @@ function GemDial:RefreshVisual()
         end
 
         if img._is_none then
-            -- 5.6.20：单字形 = 点击后的目标状态。
-            --   当前开 → 显示鬼魂（示意点击变关）；当前关 → 显示灯泡（示意点击变开）。
-            local target = self._multi_active and GLYPH_OFF or GLYPH_ON
-            img:SetString(target)
-            if img._glow then img._glow:SetString(target) end
-            img:SetColour(1, 1, 1, 1)
+            -- 6.2.2：彩虹宝石贴图；关=普通贴图（重置白），开=炫彩由 OnUpdate 接管
+            set_item_tint(img, 1, 1, 1, 1)
         else
             set_item_tint(img, r, g, b, 1)
         end
 
-        -- none 项=总开关：发光层跟随 multi_active（开=灯泡亮），不是"有没有选宝石"
-        local glow_on = img._is_none and self._multi_active or active
+        -- none 项=总开关：发光层严格跟随 multi_active（开=炫彩），关时不叠白光
+        local glow_on = img._is_none and self._multi_active
+            or (not img._is_none and active)
         if glow_on then
             if img._glow then img._glow:Show() end
         else
@@ -508,7 +494,7 @@ function GemDial:_ToggleCenterOnly()
     if self.on_toggle_multi then self.on_toggle_multi() end
 end
 
--- 5.6.21：Gem/鬼魂统一逻辑。
+-- 5.6.21：Gem/灯泡统一逻辑。
 --   第一下点某项 → 切到该项状态（on_activate，不动总开关）；
 --   已在该状态下再点 → 切总开关（toggle_multi）。
 --   总开关是独立状态：开的状态下红换蓝仍是开，不受切换影响。
@@ -536,7 +522,7 @@ function GemDial:_OnGem(idx)
         -- 已在该状态 → 切该状态下的总开关
         self:_ToggleCenterOnly()
     else
-        -- 第一下 → 切到该项状态（鬼魂项 = set_active("none") 清宝石）
+        -- 第一下 → 切到该项状态（灯泡项 = set_active("none") 清宝石）
         if self.on_activate then self.on_activate(gem.none and "none" or gem.key) end
     end
 end

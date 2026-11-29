@@ -3477,7 +3477,7 @@ AddPrefabPostInit("walrus", function(inst)
   end
 end)
 
--- 客户端：手杖图标高亮 + "开/关"文字显示
+-- 客户端：手杖图标高亮 + 灯泡显示（6.2.2：开=最右灯泡，关=不显示）
 -- 参考 Insight 2189004162 的 Widget 着色方式：直接操纵 ItemTile 的 image:SetTint()
 -- 参考 DST 原生潮湿系统：通过标签 + 定期检测来控制 UI 叠加层显示
 if not GLOBAL.TheNet:IsDedicated() then
@@ -3485,13 +3485,16 @@ if not GLOBAL.TheNet:IsDedicated() then
   local Text = GLOBAL.require("widgets/text")
   local Image = GLOBAL.require("widgets/image")
   local NUMBERFONT = GLOBAL.NUMBERFONT
+  -- 6.2.2：开=右下角灯泡（最右，原开/关文字位）；关=完全移除灯泡
+  local GLYPH_BULB = "\243\176\128\143"      -- 󰀏 U+F000F 灯泡
+  local CANE_BRIGHT = { 1, 1, 1, 1 }         -- 开=亮
 
   AddClassPostConstruct("widgets/itemtile", function(self, invitem)
     if invitem.prefab ~= "cane" then return end
 
     -- 添加状态文字（仿照 DST 的堆叠数量/百分比文字系统）
     self._cane_label = self:AddChild(Text(NUMBERFONT, 40))
-    self._cane_label:SetPosition(0, -22, 0)
+    self._cane_label:SetPosition(26, -22, 0)  -- 6.2.2：移到最右（原开/关文字位）
     self._cane_label:Hide()
 
     -- 文字跑马灯动画（HueToRGB 色相循环）
@@ -3532,16 +3535,23 @@ if not GLOBAL.TheNet:IsDedicated() then
       end)
     end
 
-    -- 刷新高亮状态的函数（0.2s 轮询检测 ON/OFF 切换）
+    -- 刷新高亮状态的函数（6.2.3：改事件驱动，不再轮询）
     local function UpdateCaneTileHighlight()
       if not self._cane_label or not self.image then return end
-      -- ⭐ 5.6.26：优先读手杖自己的 netvar（按实例、含物品栏），
-      --    回退 caneon 标签（旧档/客户端未建 netvar 时兼容）。
+      -- 优先读手杖自己的 netvar（按实例）；六色宝石关闭时该 netvar 不存在，
+      -- 回退玩家级 classified 镜像——它无条件同步，且只代表装备栏手杖。
       local is_on = nil
       if self.item ~= nil and self.item._hcane_multi_net ~= nil then
         is_on = self.item._hcane_multi_net:value() == true
-      elseif self.item ~= nil then
-        is_on = self.item:HasTag("caneon")
+      else
+        local p = GLOBAL.ThePlayer
+        local cls = p ~= nil and p.player_classified or nil
+        local equipped = self.item ~= nil and self.item.replica ~= nil
+            and self.item.replica.equippable ~= nil
+            and self.item.replica.equippable:IsEquipped() == true or false
+        if cls ~= nil and cls._hcane_multi_active ~= nil and equipped then
+          is_on = cls._hcane_multi_active:value() == true
+        end
       end
       if is_on == nil then return end
       -- 状态无变化则跳过
@@ -3557,13 +3567,13 @@ if not GLOBAL.TheNet:IsDedicated() then
           self.image:SetTint(1, 1, 1, 1)
           StopColorCycle()
         end
-        -- 文字（受 cane_icon_text 控制）
+        -- 灯泡（受 cane_icon_text 控制）：开=亮，只保留灯泡不再加「开」字
         if config.cane_icon_text then
-          self._cane_label:SetString("󰀏 开")
+          self._cane_label:SetString(GLYPH_BULB)
           if config.enable_light_fx then
-            -- 跑马灯颜色由动画驱动
+            -- 跑马灯颜色由动画驱动（亮）
           else
-            self._cane_label:SetColour(1, 1, 1, 1) -- 纯白
+            self._cane_label:SetColour(CANE_BRIGHT[1], CANE_BRIGHT[2], CANE_BRIGHT[3], CANE_BRIGHT[4])
           end
           self._cane_label:Show()
         else
@@ -3572,18 +3582,30 @@ if not GLOBAL.TheNet:IsDedicated() then
       else
         self.image:SetTint(1, 1, 1, 1)
         StopColorCycle()
-        if config.cane_icon_text then
-          self._cane_label:SetString("\243\176\128\137 关")  -- 󰀉 鬼魂=关（与轮盘/状态格统一）
-          self._cane_label:SetColour(1, 1, 1, 1)
-          self._cane_label:Show()
-        else
-          self._cane_label:Hide()
-        end
+        -- 6.2.2：关了就完全不显示灯泡（不再留暗色字形）
+        self._cane_label:Hide()
       end
     end
 
-    -- 立即刷新（后续由服务端快速卸装触发 ItemTile 重建来刷新）
+    -- 立即刷新 + 绑定玩家级镜像 dirty（该 netvar 无条件存在，覆盖六色宝石关闭的场景）
     UpdateCaneTileHighlight()
+    local function BindMultiMirror(tries)
+      tries = tries or 0
+      local p = GLOBAL.ThePlayer
+      local cls = p ~= nil and p.player_classified or nil
+      if cls == nil or cls._hcane_multi_active == nil then
+        if tries < 60 and self.inst ~= nil and self.inst:IsValid() then
+          self.inst:DoTaskInTime(0.1, function() BindMultiMirror(tries + 1) end)
+        end
+        return
+      end
+      if not self._hcane_multi_mirror_bound then
+        self._hcane_multi_mirror_bound = true
+        self.inst:ListenForEvent("hcaneMultiActiveDirty", UpdateCaneTileHighlight, cls)
+      end
+      UpdateCaneTileHighlight()
+    end
+    BindMultiMirror()
 
     -- ===== 六色宝石状态格：挂在手杖自己的 itemtile 上，跟随格子（装备栏/物品栏第几格）=====
     -- ⭐ 仿官方 antlionhat/wx78_inventorycontainer：状态徽标直接作为 itemtile 子 widget，
@@ -3594,7 +3616,7 @@ if not GLOBAL.TheNet:IsDedicated() then
       self.hcane_gem_corner = self:AddChild(GemStatus(self.owner, true))
       self.hcane_gem_corner:SetPosition(-26, 26, 0)
       self.hcane_gem_corner:SetScale(0.85)
-      -- ② 原中心 UI：宝石 / 鬼魂灯泡，只有装备栏手杖显示，同时仍作为轮盘锚点。
+      -- ② 中心 UI：宝石 / 彩虹宝石，只有装备栏手杖显示，同时仍作为轮盘锚点。
       self.hcane_gem_status = self:AddChild(GemStatus(self.owner))
       self.hcane_gem_status:SetPosition(0, 88, 0)
       self.hcane_gem_status:SetScale(1.25)
@@ -3628,10 +3650,19 @@ if not GLOBAL.TheNet:IsDedicated() then
         end
       end
       SetDialAnchor()
-      -- 装备/卸下不一定重建 ItemTile：每 0.5s 复核一次装备状态，锚点不会留在物品栏手杖上
-      self._hcane_anchor_task = self.inst:DoPeriodicTask(0.5, function()
-        if self.hcane_gem_status ~= nil then SetDialAnchor() end
-      end)
+      -- ⭐ 6.2.4：装备状态改 equip/unequip 事件驱动，删 0.5s 轮询。
+      --   官方 inventory_classified 在 equips[dirty] 落地后才 push 事件到 ThePlayer，
+      --   只响应本 tile 手杖（data.item == self.item），避免别的物品换装也触发。
+      local function OnEquipChanged(_, data)
+        if self.hcane_gem_status == nil then return end
+        if data ~= nil and data.item ~= nil and data.item ~= self.item then return end
+        SetDialAnchor()
+      end
+      local _owner = GLOBAL.ThePlayer
+      if _owner ~= nil then
+        self.inst:ListenForEvent("equip", OnEquipChanged, _owner)
+        self.inst:ListenForEvent("unequip", OnEquipChanged, _owner)
+      end
 
       -- ⭐ 5.6.26：状态从「这把 itemtile 对应的手杖实例」读，不再读玩家级 classified。
       --    多手杖/物品栏手杖各有自己的 netvar，切换互不串；dirty 事件直接驱动刷新，
@@ -3677,10 +3708,6 @@ if not GLOBAL.TheNet:IsDedicated() then
     -- 清理
     self.inst:ListenForEvent("onremove", function()
       StopColorCycle()
-      if self._hcane_anchor_task then
-        self._hcane_anchor_task:Cancel()
-        self._hcane_anchor_task = nil
-      end
       if self._cane_label then
         self._cane_label:Kill(); self._cane_label = nil
       end

@@ -1,13 +1,12 @@
--- H-手杖宝石状态 UI（5.6.29 双实例）
+-- H-手杖宝石状态 UI（6.2.2 双实例）
 --   ① corner_mode=true：格子左上角角标，只显示宝石贴图，无宝石留空。
---   ② corner_mode=false：装备栏手杖中心原 UI，有宝石显示贴图，无宝石显示鬼魂/灯泡。
---   总开关关 = 宝石亮起（白）；总开关开 = 宝石炫彩（色相循环）。
+--   ② corner_mode=false：装备栏手杖中心 UI，有宝石显示该宝石贴图，无宝石显示彩虹宝石贴图。
+--   总开关开=炫彩（色相循环）；关=普通贴图无炫彩。不再用鬼魂/灯泡字形。
 -- 数据源：手杖实例 _hcane_gem_net / _hcane_multi_net（itemtile 按实例读并 SetGem/SetMulti）。
 -- ⚠️ Widget 用 StartUpdating()+OnUpdate(dt) 每帧钩子（frontend.lua:894），不是 Update()。
 
 local Widget = require("widgets/widget")
 local Image = require("widgets/image")
-local Text = require("widgets/text")
 
 local GEM_VIEW =
 {
@@ -19,9 +18,7 @@ local GEM_VIEW =
     purple = "purplegem.tex",
 }
 
--- ⚠️ 用字节转义，别直接写 PUA 字符（防文件编码被改坏）
-local GLYPH_LIGHT_ON = "\243\176\128\143"  -- 󰀏 U+F000F 灯泡 = 开
-local GLYPH_LIGHT_OFF = "\243\176\128\137" -- 󰀉 U+F0009 鬼魂 = 关
+local RAINBOW_GEM_TEX = "opalpreciousgem.tex"  -- 彩虹宝石（官方 inventoryimages.xml）
 
 local HcaneGemStatus = Class(Widget, function(self, owner, corner_mode)
     Widget._ctor(self, "HcaneGemStatus")
@@ -31,26 +28,21 @@ local HcaneGemStatus = Class(Widget, function(self, owner, corner_mode)
     self._multi = false
     self._hue_time = 0
 
-    -- 宝石图标（选中宝石时显示，居中）
-    self.gem = self:AddChild(Image("images/inventoryimages1.xml", "redgem.tex"))
+    -- 宝石图标（选中宝石显示对应宝石；无宝石的中心 UI 显示彩虹宝石）
+    self.gem = self:AddChild(Image("images/inventoryimages.xml", "redgem.tex"))
     self.gem:SetScale(1.0)
     self.gem:SetPosition(0, 0, 0)
     self.gem:SetClickable(false)
     self.gem:Hide()
 
     -- 炫彩叠层：总开关开时 Additive 叠加，色相随时间循环
-    self.glow = self:AddChild(Image("images/inventoryimages1.xml", "redgem.tex"))
+    self.glow = self:AddChild(Image("images/inventoryimages.xml", "redgem.tex"))
     self.glow:SetScale(1.0)
     self.glow:SetPosition(0, 0, 0)
     self.glow:SetBlendMode(BLENDMODE.Additive)
     self.glow:SetTint(1, 1, 1, 1)
     self.glow:SetClickable(false)
     self.glow:Hide()
-
-    -- 中心 UI 无宝石时显示鬼魂/灯泡；角标模式始终隐藏（开关状态由格子下方字形+文字承担）
-    self.state = self:AddChild(Text(NEWFONT, 46, GLYPH_LIGHT_OFF))
-    self.state:SetClickable(false)
-    self.state:Hide()
 
     self:StartUpdating()
     self.inst:ListenForEvent("onremove", function()
@@ -59,9 +51,9 @@ local HcaneGemStatus = Class(Widget, function(self, owner, corner_mode)
     self:Refresh()
 end)
 
--- 官方每帧钩子：总开关开时给宝石跑色相循环（1.6s 一圈）
+-- 官方每帧钩子：总开关开时给当前贴图跑色相循环（1.6s 一圈）
 function HcaneGemStatus:OnUpdate(dt)
-    if not self._multi or self._key == nil then return end
+    if not self._multi then return end
     if self.gem == nil or not self.gem:IsVisible() then return end
     self._hue_time = self._hue_time + dt
     local h = self._hue_time * 2 * math.pi / 1.6
@@ -74,35 +66,23 @@ end
 
 function HcaneGemStatus:Refresh()
     local key = self._key
-    local tex = key ~= nil and GEM_VIEW[key] or nil
-    local on = self._multi == true
-
-    if tex ~= nil then
-        local atlas = (GetInventoryItemAtlas ~= nil and GetInventoryItemAtlas(tex))
-            or "images/inventoryimages1.xml"
-        self.gem:SetTexture(atlas, tex)
-        self.glow:SetTexture(atlas, tex)
-        self.gem:Show()
-        -- 关=亮起（重置白）；开=炫彩由 OnUpdate 接管
-        if on then
-            self.glow:Show()
-        else
-            self.gem:SetTint(1, 1, 1, 1)
-            self.glow:Hide()
-        end
-        self.state:Hide()
-    else
+    -- 角标无宝石留空；中心 UI 无宝石改用彩虹宝石贴图（不再是鬼魂/灯泡字形）
+    if self.corner_mode and key == nil then
         self.gem:Hide()
         self.glow:Hide()
-        if self.corner_mode then
-            -- 角标留空（开关状态由格子下方字形+文字显示）
-            self.state:Hide()
-        else
-            -- 原中心 UI：鬼魂=关 / 灯泡=开（显示当前状态）
-            self.state:SetString(on and GLYPH_LIGHT_ON or GLYPH_LIGHT_OFF)
-            self.state:SetColour(1, on and 1 or 0.95, on and 0.75 or 0.95, 1)
-            self.state:Show()
-        end
+        return
+    end
+    local tex = GEM_VIEW[key] or RAINBOW_GEM_TEX
+    local atlas = (GetInventoryItemAtlas ~= nil and GetInventoryItemAtlas(tex))
+        or "images/inventoryimages.xml"
+    self.gem:SetTexture(atlas, tex)
+    self.glow:SetTexture(atlas, tex)
+    self.gem:Show()
+    if self._multi == true then
+        self.glow:Show()       -- 开=炫彩由 OnUpdate 接管
+    else
+        self.gem:SetTint(1, 1, 1, 1)
+        self.glow:Hide()       -- 关=普通贴图，无炫彩
     end
 end
 
