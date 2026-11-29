@@ -49,10 +49,10 @@ end
 
 --  基础信息
 name = L and "H-Cane Enhancement" or "H-手杖强化"
-version = "6.1"
+version = "6.2"
 description =
     L and
-    ("V" .. version .. [[
+    ("V" .. version .. "\n" .. [[
 󰀁 Speed / damage / planar / ramping damage
 󰀘 Ranged + AOE attacks, knockback, hit flash
 󰀍 Lifesteal: damage to health/hunger/sanity
@@ -67,7 +67,7 @@ description =
 Every feature has a switch 󰀏
 All abilities cost hunger 󰀎
 ]]) or
-    ("V" .. version .. [[
+    ("V" .. version .. "\n" .. [[
 󰀁 移速/伤害/位面伤害/越战越强
 󰀘 远程+群攻，掌掴击飞、受击闪烁
 󰀍 吸血：伤害转生命/饥饿/理智
@@ -535,8 +535,8 @@ configuration_options = {
     name = "auto_farm_range",
     label = L and "Auto-Farm Range" or "自动耕地范围",
     hover = L and
-        "Effective range for auto-farming (0 = disable). Independent task, not controlled by the right-click toggle" or
-        "自动耕地的有效范围（0=关闭）。独立任务，不受右键总开关控制",
+        "Effective range for auto-farming (0 = disable). Follows the right-click/dial master toggle" or
+        "自动耕地的有效范围（0=关闭）。受右键/轮盘总开关控制",
     options = {
       { description = "0", data = 0, hover = L and "Disable auto-farming" or "关闭自动耕地功能" },
       { description = "1", data = 1, hover = L and "1 Turf range" or "周围1个地皮，9宫格" },

@@ -1844,9 +1844,10 @@ AddPrefabPostInit("cane", function(inst)
     end
   end
 
-  -- 自动耕地状态更新函数（独立任务：只由 auto_farm_range + 装备状态控制，不受右键总开关）
+  -- 自动耕地状态更新函数（受右键/轮盘总开关 all_active 控制；6.1.1 修回 6.0 误删的门禁）
   local function UpdateAutoFarm()
     local should_run = config.auto_farm_range > 0
+        and inst.all_active
         and inst.components.equippable
         and inst.components.equippable:IsEquipped()
 
