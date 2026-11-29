@@ -1021,13 +1021,20 @@ local function DoPillowKnockback(attacker, target)
   local strengthmult = math.max(0.5, PILLOW_KNOCKBACK.strengthmult - defense)
   local radius = attacker:GetPhysicsRadius(0.5) + math.max(0.025, PILLOW_KNOCKBACK.knockback)
 
-  -- 1. 官方标准 knockback 事件（玩家 / 鬼魂 / chester / 兔人 / 精英猪人等状态图自带处理）
-  target:PushEvent("knockback", {
-    knocker = attacker,
-    radius = radius,
-    strengthmult = strengthmult,
-    forcelanded = (body_item ~= nil and body_item:HasTag("bodypillow")),
-  })
+  -- ⭐ 6.3.1 崩溃修复：官方 onknockback（commonstates.lua:3108-3127）按 sg:HasState("knockback")
+  -- 切状态，而 knockback 状态 onenter 第一行就是 inst.components.locomotor:StopMoving()（L3211）。
+  -- 部分 mod 自定义蜘蛛（如「建家党狂喜」zxspider 系列）复用 SGspider 却没挂 locomotor，
+  -- 我们 PushEvent("knockback") 就会让它进状态直接崩服（master 日志 commonstates.lua:3211）。
+  -- 门禁：没有 locomotor 的目标一律不推官方 knockback 事件（它本来就走不动击退状态）；
+  -- 下方 fallback 物理推力同样要求 locomotor（L1047），会一并跳过，不会留下半截效果。
+  if target.components.locomotor ~= nil then
+    target:PushEvent("knockback", {
+      knocker = attacker,
+      radius = radius,
+      strengthmult = strengthmult,
+      forcelanded = (body_item ~= nil and body_item:HasTag("bodypillow")),
+    })
+  end
 
   -- 2. 没有 knockback 状态图的目标（普通生物 + 绝大多数 boss）：
   --    官方的 knockback 状态图只有玩家/鬼魂/chester/兔人等几种，
