@@ -48,10 +48,10 @@ local function addTitle(title)
 end
 
 name = L and "H-Enhanced Waterlogged Tree" or "H-水中木强化"
-version = "2.7"
+version = "2.8"
 description = L
     and
-    ("V" .. version .. [[
+    ("V" .. version .. "\n" .. [[
 󰀏 Waterlogged trees glow, crops grow at night
 󰀠 Shrink big trees & moss vines, wider shade
 󰀇 More figs, faster goop, anyone can eat it
@@ -64,7 +64,7 @@ description = L
 Every feature has a switch 󰀏
 ]])
     or
-    ("V" .. version .. [[
+    ("V" .. version .. "\n" .. [[
 󰀏 水中木发光，作物夜里也能长
 󰀠 缩小大树/苔藓藤条，增大树荫
 󰀇 无花果更多，粘液产出更快、人人能吃
