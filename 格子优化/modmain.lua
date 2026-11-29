@@ -16,10 +16,9 @@ local config = {
   map_teleport_fx = GetModConfigData("map_teleport_fx"),
   colormooneye_toggle = GetModConfigData("colormooneye_toggle"),
   mooneye_map_reveal = GetModConfigData("mooneye_map_reveal"),
-  -- 眼骨/星空配置
+  -- 眼骨/星空/月眼自动收集（⭐ 4.9.2：合并为单一选项，0=三类全部禁用）
   item_trade_function = GetModConfigData("item_trade_function"),
-  auto_get_range = GetModConfigData("auto_get_range"),
-  mooneye_auto_collect = GetModConfigData("mooneye_auto_collect"), -- ⭐ 4.8.1：地上月眼自动拾取到对应空间
+  auto_collect_range = GetModConfigData("auto_collect_range"), -- 0=三类全部不自动收集
   -- 自动修复配置
   repair_to_full = GetModConfigData("repair_to_full"),
   -- 定时整理配置
@@ -98,7 +97,7 @@ end)
 -- 月眼解锁存档（服务端权威）：[userid][container_key] = true
 -- 跟世界存档走（照搬上面 REVEALED_DATA 范式）；配置关时不读写、不删记录。
 -- ═══════════════════════════════════════════════════════════════
-local UNLOCK_DATA = {} -- [userid][key] = true
+local UNLOCK_DATA = {}           -- [userid][key] = true
 local unlock_data_loaded = false -- 全量存盘前必须等 LoadUnlockData 合并完，否则会抹掉旧记录
 local UNLOCK_SAVE_KEY = "hslot_mooneye_unlocked"
 
@@ -143,9 +142,9 @@ local function SaveUnlockData()
   TheSim:SetPersistentString(UNLOCK_SAVE_KEY, SerializeUnlock(UNLOCK_DATA), true)
 end
 
-local UnlockedKeysString  -- 前置声明：LoadUnlockData 回调里要用（定义在下方）
-local SyncUnlockToClient  -- 前置声明：LoadUnlockData 回调里要用（定义在下方 186 行）
-local ScanUnlockAll       -- ⭐ 4.6.2 前置声明：存档加载完回调里要触发统一扫描（定义在下方 915 行）
+local UnlockedKeysString -- 前置声明：LoadUnlockData 回调里要用（定义在下方）
+local SyncUnlockToClient -- 前置声明：LoadUnlockData 回调里要用（定义在下方 186 行）
+local ScanUnlockAll      -- ⭐ 4.6.2 前置声明：存档加载完回调里要触发统一扫描（定义在下方 915 行）
 
 local function LoadUnlockData()
   TheSim:GetPersistentString(UNLOCK_SAVE_KEY, function(success, str)
@@ -177,7 +176,7 @@ local function LoadUnlockData()
 end
 
 local function IsUnlocked(uid, key)
-  if not config.moon_eye_unlock then return true end  -- 配置关=全解锁（但存档记录保留）
+  if not config.moon_eye_unlock then return true end -- 配置关=全解锁（但存档记录保留）
   return uid ~= nil and UNLOCK_DATA[uid] ~= nil and UNLOCK_DATA[uid][key] == true
 end
 
@@ -193,7 +192,7 @@ end
 -- 世界初始化后加载解锁存档（放在本模块定义之后，避免前置引用）
 AddPrefabPostInit("world", function(inst)
   if not TheWorld.ismastersim then return end
-  inst:DoTaskInTime(0, LoadUnlockData)  -- 始终加载（配置关时也不删记录）
+  inst:DoTaskInTime(0, LoadUnlockData) -- 始终加载（配置关时也不删记录）
 end)
 
 -- 服务端：把某玩家解锁状态推送到其 player_classified netvar
@@ -208,7 +207,7 @@ SyncUnlockToClient = function(player, retry)
   --    延迟重试直到 netvar 就绪，保证服务端状态一定能推到客户端。
   if classified == nil or classified._hslot_unlock == nil then
     local tries = retry or 0
-    if tries < 30 then  -- 最多约 1 秒（30 帧），防止玩家异常时无限重试
+    if tries < 30 then -- 最多约 1 秒（30 帧），防止玩家异常时无限重试
       player:DoTaskInTime(0.033, function()
         if player:IsValid() then SyncUnlockToClient(player, tries + 1) end
       end)
@@ -242,7 +241,9 @@ GLOBAL.c_hslot_unlock_status = function()
     print("[hslot][diag] not host/server, ignore"); return
   end
   local p = ThePlayer
-  if p == nil or not p:IsValid() then print("[hslot][diag] ThePlayer nil"); return end
+  if p == nil or not p:IsValid() then
+    print("[hslot][diag] ThePlayer nil"); return
+  end
   local uid = p.userid
   print("[hslot][diag] config.moon_eye_unlock=" .. tostring(config.moon_eye_unlock)
     .. " userid=" .. tostring(uid))
@@ -251,7 +252,8 @@ GLOBAL.c_hslot_unlock_status = function()
   if keys ~= nil then for k in pairs(keys) do table.insert(owned, k) end end
   print("[hslot][diag] UNLOCK_DATA keys=" .. table.concat(owned, ","))
   local cls = p.player_classified
-  print("[hslot][diag] netvar=" .. tostring(cls ~= nil and cls._hslot_unlock ~= nil and cls._hslot_unlock:value() or "nil"))
+  print("[hslot][diag] netvar=" ..
+    tostring(cls ~= nil and cls._hslot_unlock ~= nil and cls._hslot_unlock:value() or "nil"))
   -- 玩家身上有没有月眼（扫描判据）
   local found = {}
   if p.components.inventory ~= nil then
@@ -277,7 +279,7 @@ end
 -- 说话提示：背包图标 + 物品显示名（自动中英文）+ 灯泡图标
 local ICON_BACKPACK = "\243\176\128\158"
 local ICON_BULB = "\243\176\128\143"
-local ICON_RMB = "\238\132\129"   -- 鼠标右键字形（U+E101，strings.lua:1236）
+local ICON_RMB = "\238\132\129" -- 鼠标右键字形（U+E101，strings.lua:1236）
 
 -- 取月眼显示名（临时 SpawnPrefab，自动适配语言）
 local function MoonEyeDisplayName(prefab)
@@ -329,7 +331,7 @@ AddPrefabPostInit("player_classified", function(inst)
     local owner = ThePlayer
     if owner == nil or owner.player_classified ~= inst then return end
     if owner.HUD ~= nil and owner.HUD:IsMapScreenOpen() then
-      owner.HUD.controls:HideMap()   -- 官方 playerhud.lua:547 / controls.lua:990
+      owner.HUD.controls:HideMap() -- 官方 playerhud.lua:547 / controls.lua:990
     end
   end)
 end)
@@ -417,11 +419,12 @@ local TRADE_MAPPING = {
   ["glommerfuel"]              = "mosquitofertilizer",
   ["mosquitofertilizer"]       = "wx78_foodbrick",
 
-  -- 怪物肉 → 肉 → 猪皮 → 兔绒 → 兔子
+  -- 怪物肉 → 肉 → 猪皮 → 兔绒 → 毛丛 → 兔子
   ["monstermeat"]              = "meat",
   ["meat"]                     = "pigskin",
   ["pigskin"]                  = "manrabbit_tail",
-  ["manrabbit_tail"]           = "rabbit",
+  ["manrabbit_tail"]           = "furtuft",
+  ["furtuft"]                  = "rabbit",
 
   -- 棕榈松果树鳞片 → 棕榈松果树芽
   ["palmcone_scale"]           = "palmcone_seed",
@@ -467,7 +470,10 @@ local TRADE_MAPPING = {
   ["spice_blood_sugar"]        = "spice_rage_blood_sugar",
 }
 
--- 交易成功回调（支持 1:1 和 1:多不同物品）
+-- ⭐ 5.0.2：批量交易 = 整摞一次兑换（40 石头 → 40 燧石，不是一个个点）
+-- 官方 ACTIONS.GIVE 只在 trader:IsAcceptingStacks() 为真时才把整摞 stacksize
+-- 作为 count 传给 AcceptGift；这里再加一层 AcceptGift hook 强制 count=stacksize，
+-- 避免任何绕过该 action 的给予路径退化成一次换一个。
 local function OnGivenItem(inst, giver, item, count)
   if not giver or not giver.components.inventory then return end
 
@@ -506,7 +512,7 @@ local function OnGivenItem(inst, giver, item, count)
         r:Remove()
       end
     end
-    giver.components.talker:Say("󰀧 " .. item:GetDisplayName() .. " 󰀩 " .. table.concat(names, "+"))
+    giver.components.talker:Say("󰀧 " .. tostring(trade_count) .. "×" .. item:GetDisplayName() .. " 󰀩 " .. table.concat(names, "+"))
   end
 end
 
@@ -520,13 +526,23 @@ local function AddTradeComponent(inst)
     return item ~= nil and TRADE_MAPPING[item.prefab] ~= nil
   end)
   inst.components.trader.onaccept = OnGivenItem
+
+  -- 双保险：无论哪条给予路径传来的 count，都按整摞兑换
+  local oldAcceptGift = inst.components.trader.AcceptGift
+  inst.components.trader.AcceptGift = function(self, giver, item, count)
+    if item ~= nil and item.components.stackable ~= nil then
+      local stacksize = item.components.stackable.stacksize
+      if stacksize and stacksize > 1 then count = stacksize end
+    end
+    return oldAcceptGift(self, giver, item, count)
+  end
 end
 
 -- 定义自动收集函数（target_key 缺省=兔洞，眼骨/星空走默认；月眼传各自空间 key）
 -- ⭐ 4.8.1：月眼自带 donotautopick 标签（官方 mooneye.lua），已在排除列表里 → 不会自收/互收
 local function AutoCollectItems(inst, target_key)
   local target = target_key or "rabbitkinghorn"
-  local collect_range = config.auto_get_range or 6.6
+  local collect_range = config.auto_collect_range or 10.6
   -- 查找收集器周围范围内的可拾取物品
   local x, y, z = inst.Transform:GetWorldPosition()
   local items = TheSim:FindEntities(x, y, z, collect_range,
@@ -579,19 +595,63 @@ local function EnsureMooneyeCollectNetvar(inst)
   end
 end
 
+-- ═══════════════════════════════════════════════════════════════
+-- ⭐ 4.9.2：自动拾取开关持久化到「物品本体」
+--   状态写进 item 自身的 OnSave/OnPreLoad data（不是世界 persistent string），
+--   跟着实体走：换人持有、重进世界都保持上次开/关。
+--   gate_fn() 返回配置是否允许；关时即使存档是 on 也不启动任务（配置优先）。
+--   start_fn(on) 由调用方决定启停任务 + 炫彩 + netvar 同步。
+-- ═══════════════════════════════════════════════════════════════
+local COLLECT_SAVE_FIELD = "hslot_collect" -- 独立字段，不与官方 EyeboneState 等冲突
+
+local function AttachCollectSave(inst, gate_fn, start_fn)
+  local wanted = false -- 用户开关意图（默认关）
+
+  local function Apply()
+    start_fn(config and gate_fn() and wanted == true)
+  end
+
+  -- 右键检查：切换用户意图（hook 在检查上，不额外说话提示）
+  -- 配置关（auto_collect_range=0）时完全当普通物品：不翻转、不提示、不启动任务
+  inst._hslot_toggle_collect = function()
+    if not (config and gate_fn()) then
+      return
+    end
+    wanted = not wanted
+    Apply()
+  end
+
+  -- 包装本体存档：官方 chester_eyebone/hutch_fishbowl 已有 OnSave/OnLoad，必须保留
+  local oldOnSave = inst.OnSave
+  inst.OnSave = function(inst, data)
+    if oldOnSave ~= nil then oldOnSave(inst, data) end
+    data[COLLECT_SAVE_FIELD] = wanted
+  end
+  local oldOnPreLoad = inst.OnPreLoad
+  inst.OnPreLoad = function(inst, data)
+    if oldOnPreLoad ~= nil then oldOnPreLoad(inst, data) end
+    if data ~= nil and data[COLLECT_SAVE_FIELD] ~= nil then
+      wanted = data[COLLECT_SAVE_FIELD] == true
+    end
+    Apply() -- OnPreLoad 早于任务启动，恢复后按「配置门禁 + 存档意图」决定是否启动
+  end
+
+  inst._hslot_collect_apply = Apply -- 供初始化/外部强制刷新
+  Apply()
+end
+
 -- ⭐ 4.8.2：月眼自动采集改为「右键检查切换」——采集/炫彩是独立任务，不绑定空间开关
 -- 空间开关有多种触发方式（切斯特轮盘/H键/右键检查），采集只由右键检查月眼切换，二者互不干扰。
 -- 月眼自身带 donotautopick 标签（官方 mooneye.lua）→ 收集时自动排除，不会自收/互收。
 local function HueToRGB(hue)
   return (math.sin(hue) + 1) / 2,
-         (math.sin(hue + 2.094) + 1) / 2,
-         (math.sin(hue + 4.189) + 1) / 2
+      (math.sin(hue + 2.094) + 1) / 2,
+      (math.sin(hue + 4.189) + 1) / 2
 end
 
 local function SetupMooneyeAutoCollect(inst, target_key)
-  if not config.mooneye_auto_collect then return end
-  if config.auto_get_range <= 0 then return end
-
+  -- ⭐ 4.9.2：门禁与状态持久化交给 AttachCollectSave 统一处理；
+  --   配置关（auto_collect_range=0）时 start_fn(false) 不启动任何任务。
   local collect_task = nil
   local rainbow_task = nil
   local rainbow_time = 0
@@ -602,7 +662,7 @@ local function SetupMooneyeAutoCollect(inst, target_key)
       rainbow_task = nil
     end
     if inst.AnimState ~= nil then
-      inst.AnimState:SetAddColour(0, 0, 0, 0)  -- 还原本色
+      inst.AnimState:SetAddColour(0, 0, 0, 0) -- 还原本色
     end
   end
 
@@ -621,27 +681,91 @@ local function SetupMooneyeAutoCollect(inst, target_key)
     end)
   end
 
-  -- 右键检查该月眼时调用：toggle 采集任务 + 炫彩（与空间开关完全独立）
-  inst._hslot_toggle_collect = function(viewer)
-    if collect_task ~= nil then
-      collect_task:Cancel()
-      collect_task = nil
-      StopRainbow()
-      if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(false) end
-      if viewer ~= nil and viewer.components.talker ~= nil then
-        viewer.components.talker:Say("月眼自动采集已关闭")
+  local function start_fn(on)
+    if on then
+      if collect_task == nil then
+        collect_task = inst:DoPeriodicTask(1.6, AutoCollectItems, nil, target_key)
       end
-    else
-      collect_task = inst:DoPeriodicTask(1.6, AutoCollectItems, nil, target_key)
       StartRainbow()
       if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(true) end
-      if viewer ~= nil and viewer.components.talker ~= nil then
-        viewer.components.talker:Say("月眼自动采集已开启")
+    else
+      if collect_task ~= nil then
+        collect_task:Cancel()
+        collect_task = nil
       end
+      StopRainbow()
+      if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(false) end
     end
   end
 
+  -- 统一门禁：范围配置 > 0 才允许自动收集
+  local function gate_fn()
+    return (config.auto_collect_range or 0) > 0
+  end
+  AttachCollectSave(inst, gate_fn, start_fn)
+
   -- 月眼消失时清理任务，防泄漏
+  inst:ListenForEvent("onremove", function()
+    if collect_task ~= nil then
+      collect_task:Cancel()
+      collect_task = nil
+    end
+    StopRainbow()
+  end)
+end
+
+-- ⭐ 4.9.5：眼骨/星空自动收集开关（采集任务 + 本体炫彩 + 本体持久化）
+--   与月眼一致：开启时本体 AnimState 炫彩（服务端染色同步客户端）+ netvar 驱动物品栏灯泡。
+local function SetupEyeboneAutoCollect(inst)
+  local collect_task = nil
+  local rainbow_task = nil
+  local rainbow_time = 0
+
+  local function StopRainbow()
+    if rainbow_task ~= nil then
+      rainbow_task:Cancel()
+      rainbow_task = nil
+    end
+    if inst.AnimState ~= nil then
+      inst.AnimState:SetAddColour(0, 0, 0, 0) -- 还原本色
+    end
+  end
+
+  local function StartRainbow()
+    if rainbow_task ~= nil then return end
+    rainbow_time = 0
+    -- 本体是 networked 实体，服务端 AnimState 染色会同步客户端（同月眼）
+    rainbow_task = inst:DoPeriodicTask(0.05, function()
+      rainbow_time = rainbow_time + 0.05
+      local phase = (math.sin(rainbow_time * 2 * math.pi / 1.2) + 1) / 2
+      local intensity = phase * 0.6
+      local cr, cg, cb = HueToRGB(rainbow_time * 2 * math.pi / 1.6)
+      if inst.AnimState ~= nil then
+        inst.AnimState:SetAddColour(cr * intensity, cg * intensity, cb * intensity, 0)
+      end
+    end)
+  end
+
+  local function start_fn(on)
+    if on then
+      if collect_task == nil then
+        collect_task = inst:DoPeriodicTask(1.6, AutoCollectItems)
+      end
+      StartRainbow()
+      if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(true) end
+    else
+      if collect_task ~= nil then
+        collect_task:Cancel()
+        collect_task = nil
+      end
+      StopRainbow()
+      if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(false) end
+    end
+  end
+  local function gate_fn()
+    return (config.auto_collect_range or 0) > 0
+  end
+  AttachCollectSave(inst, gate_fn, start_fn)
   inst:ListenForEvent("onremove", function()
     if collect_task ~= nil then
       collect_task:Cancel()
@@ -751,8 +875,8 @@ local function SafeRemoveItemBySlot(container, slot)
   if item == nil then return nil end
 
   local can_use_official = item:IsValid()
-    and item.components ~= nil and item.components.inventoryitem ~= nil
-    and item.replica ~= nil and item.replica.inventoryitem ~= nil
+      and item.components ~= nil and item.components.inventoryitem ~= nil
+      and item.replica ~= nil and item.replica.inventoryitem ~= nil
   if can_use_official then
     local ok, removed = pcall(function() return container:RemoveItemBySlot(slot) end)
     if ok then return removed end
@@ -930,7 +1054,7 @@ local function TogglePocketDimensionChest(viewer, container_key)
     -- ⭐ 月眼解锁功能锁：只拦【打开】——未解锁不能开对应空间（所有路径走这个总入口）
     --    配置关时 IsUnlocked 恒 true（全解锁，不拦）
     if not IsUnlocked(viewer.userid, container_key) then
-      SayNeedMoonEye(viewer, container_key)   -- 背包图标 + 物品名 + 灯泡图标
+      SayNeedMoonEye(viewer, container_key) -- 背包图标 + 物品名 + 灯泡图标
       return
     end
     -- 打开容器，让当前查看者成为打开者
@@ -948,7 +1072,7 @@ local function TogglePocketDimensionChestFromItem(viewer, container_key)
     UNLOCK_DATA[viewer.userid][container_key] = true
     SaveUnlockData()
     SyncUnlockToClient(viewer)
-    SayUnlockSuccess(viewer, container_key)   -- 说话：月眼名 + 三个灯泡
+    SayUnlockSuccess(viewer, container_key) -- 说话：月眼名 + 三个灯泡
   end
   TogglePocketDimensionChest(viewer, container_key)
 end
@@ -1056,7 +1180,7 @@ ScanUnlockAll = function(player, retry, hint_key)
   --    否则慢盘/冷启动时旧 key（或其他玩家）的解锁记录会被这次写入直接抹掉。
   if not unlock_data_loaded then
     local tries = retry or 0
-    if tries < 50 then  -- 最多约 10 秒
+    if tries < 50 then -- 最多约 10 秒
       player:DoTaskInTime(0.2, function()
         if player:IsValid() then ScanUnlockAll(player, tries + 1, hint_key) end
       end)
@@ -1088,9 +1212,9 @@ ScanUnlockAll = function(player, retry, hint_key)
   SyncUnlockToClient(player)
   if hint_key ~= nil then
     if IsUnlocked(uid, hint_key) then
-      SayUnlockSuccess(player, hint_key)   -- 说话：月眼名 + 三个灯泡
+      SayUnlockSuccess(player, hint_key) -- 说话：月眼名 + 三个灯泡
     else
-      SayNeedMoonEye(player, hint_key)     -- 没带对应物品 → 说话提示
+      SayNeedMoonEye(player, hint_key)   -- 没带对应物品 → 说话提示
     end
   end
   return changed
@@ -1134,6 +1258,7 @@ end)
 
 -- 眼骨
 AddPrefabPostInit("chester_eyebone", function(inst)
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（本体 itemtile 灯泡用）
   if not TheWorld.ismastersim then
     return inst
   end
@@ -1141,14 +1266,16 @@ AddPrefabPostInit("chester_eyebone", function(inst)
     AddTradeComponent(inst)
     inst:AddTag("NOBLOCK")
   end
-  -- 启动定时收集任务（每隔1.6秒执行一次）
-  if config.auto_get_range > 0 then
-    inst:DoPeriodicTask(1.6, AutoCollectItems)
-  end
+  -- ⭐ 4.9.2：自动收集改为右键检查切换开关 + 本体持久化（原为无条件启动）
+  SetupEyeboneAutoCollect(inst)
 
-  -- 右键检查打开兔子洞空间（同绿色月眼逻辑）
+  -- 右键检查：切换自动收集开关 + 打开兔子洞空间
   local old_EyeboneGetDesc = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
+    if viewer ~= nil and viewer:HasTag("player") and viewer:IsValid()
+        and inst._hslot_toggle_collect then
+      inst._hslot_toggle_collect(viewer)
+    end
     if config.colormooneye_toggle then
       TogglePocketDimensionChestFromItem(viewer, "rabbitkinghorn")
     end
@@ -1158,6 +1285,7 @@ end)
 
 -- 星空
 AddPrefabPostInit("hutch_fishbowl", function(inst)
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（本体 itemtile 灯泡用）
   if not TheWorld.ismastersim then
     return inst
   end
@@ -1165,14 +1293,16 @@ AddPrefabPostInit("hutch_fishbowl", function(inst)
     AddTradeComponent(inst)
     inst:AddTag("NOBLOCK")
   end
-  -- 启动定时收集任务（每隔1.6秒执行一次）
-  if config.auto_get_range > 0 then
-    inst:DoPeriodicTask(1.6, AutoCollectItems)
-  end
+  -- ⭐ 4.9.2：自动收集改为右键检查切换开关 + 本体持久化（原为无条件启动）
+  SetupEyeboneAutoCollect(inst)
 
-  -- 右键检查打开兔子洞空间（同绿色月眼逻辑）
+  -- 右键检查：切换自动收集开关 + 打开兔子洞空间
   local old_FishbowlGetDesc = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
+    if viewer ~= nil and viewer:HasTag("player") and viewer:IsValid()
+        and inst._hslot_toggle_collect then
+      inst._hslot_toggle_collect(viewer)
+    end
     if config.colormooneye_toggle then
       TogglePocketDimensionChestFromItem(viewer, "rabbitkinghorn")
     end
@@ -1513,20 +1643,20 @@ local EXTRA_LANDMARK_PREFABS = { "chester_eyebone", "hutch_fishbowl" }
 -- 判定标准：prefab 里有 MiniMapEntity:SetIcon / maprevealable / globalmapicon（已逐个核对官方源码）。
 -- 猪王/格罗姆雕像走 MiniMapEntity:SetIcon（pigking.png / statueglommer.png），探索后在地图显示图标。
 local LANDMARK_PREFABS = {
-  "pigking",              -- 猪王（MiniMapEntity:SetIcon ✓）
-  "statueglommer",        -- 格罗姆雕像（✓）
-  "statuemaxwell",        -- 麦克斯韦雕像（✓）
-  "moonbase",             -- 月台（✓）
-  "oasislake",            -- 绿洲湖（✓）
-  "beequeenhive",         -- 蜂后巢穴（✓；beequeen 本体无图标，不列）
-  "antlion",              -- 蚁狮（✓；antlion_spawner 无图标，不列）
-  "crabking",             -- 蟹王（✓）
-  "walrus_camp",          -- 海象营地（✓）
-  "monkeyqueen",          -- 猴子女王（✓）
-  "cave_entrance",        -- 洞穴入口（✓）
-  "multiplayer_portal",   -- 绚丽之门 / 传送机（✓）
-  "lunarrift_portal",     -- 天体裂隙门（✓ MiniMapEntity + globalmapicon）
-  "wormhole",             -- ⭐ 虫洞（globalmapiconseeable ✓）：点地图虫洞图标 → 跳到该虫洞位置
+  "pigking",            -- 猪王（MiniMapEntity:SetIcon ✓）
+  "statueglommer",      -- 格罗姆雕像（✓）
+  "statuemaxwell",      -- 麦克斯韦雕像（✓）
+  "moonbase",           -- 月台（✓）
+  "oasislake",          -- 绿洲湖（✓）
+  "beequeenhive",       -- 蜂后巢穴（✓；beequeen 本体无图标，不列）
+  "antlion",            -- 蚁狮（✓；antlion_spawner 无图标，不列）
+  "crabking",           -- 蟹王（✓）
+  "walrus_camp",        -- 海象营地（✓）
+  "monkeyqueen",        -- 猴子女王（✓）
+  "cave_entrance",      -- 洞穴入口（✓）
+  "multiplayer_portal", -- 绚丽之门 / 传送机（✓）
+  "lunarrift_portal",   -- 天体裂隙门（✓ MiniMapEntity + globalmapicon）
+  "wormhole",           -- ⭐ 虫洞（globalmapiconseeable ✓）：点地图虫洞图标 → 跳到该虫洞位置
 }
 -- 已排除（无地图图标，用户要求不跳转）：moon_fissure / beequeen / dragonfly /
 -- dragonfly_spawner / antlion_spawner / hermitcrab
@@ -1766,12 +1896,31 @@ if not GLOBAL.TheNet:IsDedicated() then
   -- ═══════════════════════════════════════════════════════
   local UIAnim = GLOBAL.require("widgets/uianim")
   local TELEPORT_FX_PREFABS = {
-    purplemooneye=true, bluemooneye=true, redmooneye=true, orangemooneye=true,
-    yellowmooneye=true, greenmooneye=true, sentryward=true, moondial=true, townportal=true,
-    chester_eyebone=true, hutch_fishbowl=true, pigking=true, statueglommer=true,
-    statuemaxwell=true, moonbase=true, oasislake=true, beequeenhive=true, antlion=true,
-    crabking=true, walrus_camp=true, monkeyqueen=true, cave_entrance=true,
-    multiplayer_portal=true, lunarrift_portal=true, wormhole=true,
+    purplemooneye = true,
+    bluemooneye = true,
+    redmooneye = true,
+    orangemooneye = true,
+    yellowmooneye = true,
+    greenmooneye = true,
+    sentryward = true,
+    moondial = true,
+    townportal = true,
+    chester_eyebone = true,
+    hutch_fishbowl = true,
+    pigking = true,
+    statueglommer = true,
+    statuemaxwell = true,
+    moonbase = true,
+    oasislake = true,
+    beequeenhive = true,
+    antlion = true,
+    crabking = true,
+    walrus_camp = true,
+    monkeyqueen = true,
+    cave_entrance = true,
+    multiplayer_portal = true,
+    lunarrift_portal = true,
+    wormhole = true,
   }
 
   AddClassPostConstruct("screens/mapscreen", function(self)
@@ -1793,7 +1942,7 @@ if not GLOBAL.TheNet:IsDedicated() then
     function self:OnUpdate(dt)
       if old_Update ~= nil then old_Update(self, dt) end
       fx_timer = fx_timer + dt
-      if fx_timer < 0.05 then return end  -- 20Hz 跟手
+      if fx_timer < 0.05 then return end -- 20Hz 跟手
       fx_timer = 0
 
       -- 鼠标屏幕坐标 → 地图坐标 → 世界坐标（照官方 mapscreen 注释示例）
@@ -1807,7 +1956,7 @@ if not GLOBAL.TheNet:IsDedicated() then
       for _, ent in ipairs(GLOBAL.TheSim:FindEntities(wx, 0, wz, 18, nil, { "FX", "NOCLICK" })) do
         if ent:IsValid() and TELEPORT_FX_PREFABS[ent.prefab] then
           local ex, _, ez = ent.Transform:GetWorldPosition()
-          local d = (ex - wx)^2 + (ez - wz)^2
+          local d = (ex - wx) ^ 2 + (ez - wz) ^ 2
           if d < best_d then best_d, best = d, ent end
         end
       end
@@ -1819,7 +1968,9 @@ if not GLOBAL.TheNet:IsDedicated() then
       end
 
       if best == nil then
-        if cur_target ~= nil then ring:Hide(); cur_target = nil end
+        if cur_target ~= nil then
+          ring:Hide(); cur_target = nil
+        end
         return
       end
 
@@ -1860,11 +2011,11 @@ end)
 -- 黄色月眼：地图揭示月台/中庭柱子 + 开箱子（可同步触发）
 -- 地面 → room:MoonbaseOne（月亮石布景） | 洞穴 → entity:pillar_atrium（中庭柱子）
 AddPrefabPostInit("yellowmooneye", function(inst)
-  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
-  SetupMooneyeAutoCollect(inst, "yellow_fish")  -- ⭐ 4.8.2：右键检查切换自动采集
+  SetupMooneyeAutoCollect(inst, "yellow_fish") -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     if viewer and viewer:HasTag("player") and viewer:IsValid() then
@@ -1887,11 +2038,11 @@ end)
 -- 橙色月眼：地图揭示宠物巢穴/梦魇疯猪 + 开箱子（可同步触发）
 -- entity:critterlab（宠物巢穴）有显式 tag 可靠 | entity:daywalker 梦魇疯猪
 AddPrefabPostInit("orangemooneye", function(inst)
-  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
-  SetupMooneyeAutoCollect(inst, "orange_fish")  -- ⭐ 4.8.2：右键检查切换自动采集
+  SetupMooneyeAutoCollect(inst, "orange_fish") -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     if viewer and viewer:HasTag("player") and viewer:IsValid() then
@@ -1916,11 +2067,11 @@ end)
 -- 地面 → room:PigKingdom（猪王布景）→ room:Deciduous（格罗姆池塘）
 -- 洞穴 → room:Walled（迷宫废墟）→ room:RuinedCity（远古遗迹）
 AddPrefabPostInit("purplemooneye", function(inst)
-  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
-  SetupMooneyeAutoCollect(inst, "purple_fish")  -- ⭐ 4.8.2：右键检查切换自动采集
+  SetupMooneyeAutoCollect(inst, "purple_fish") -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     if viewer and viewer:HasTag("player") and viewer:IsValid() then
@@ -2002,11 +2153,11 @@ end)
 
 -- 绿色月眼打开兔洞格子
 AddPrefabPostInit("greenmooneye", function(inst)
-  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
-  SetupMooneyeAutoCollect(inst, "rabbitkinghorn")  -- ⭐ 4.8.2：右键检查切换自动采集
+  SetupMooneyeAutoCollect(inst, "rabbitkinghorn") -- ⭐ 4.8.2：右键检查切换自动采集
   -- 劫持检查方法，调用通用抽象函数
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
@@ -2024,11 +2175,11 @@ end)
 
 -- 红色月眼打开暗影格子
 AddPrefabPostInit("redmooneye", function(inst)
-  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
-  SetupMooneyeAutoCollect(inst, "shadow")  -- ⭐ 4.8.2：右键检查切换自动采集
+  SetupMooneyeAutoCollect(inst, "shadow") -- ⭐ 4.8.2：右键检查切换自动采集
   -- 劫持检查方法，调用通用抽象函数
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
@@ -2046,11 +2197,11 @@ end)
 
 -- 蓝色月眼打开自制格子（古董船 4x4 空间）
 AddPrefabPostInit("bluemooneye", function(inst)
-  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
+  EnsureMooneyeCollectNetvar(inst) -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
-  SetupMooneyeAutoCollect(inst, "hslot")  -- ⭐ 4.8.2：右键检查切换自动采集
+  SetupMooneyeAutoCollect(inst, "hslot") -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关）
@@ -2205,7 +2356,7 @@ end
 local function MakeGemPowerBtn(min_gems, effect_fn, say_text)
   return function(inst, doer)
     if inst.components.container ~= nil then
-      ArrangeContainerItems(inst)   -- 先排序（和蓝眼一致）
+      ArrangeContainerItems(inst) -- 先排序（和蓝眼一致）
       local container = inst.components.container
       local gem_total, gem_slot = 0, nil
       for slot = 1, container:GetNumSlots() do
@@ -2238,7 +2389,7 @@ local purple_power_fn = MakeGemPowerBtn(16, function(container)
   for slot = 1, container:GetNumSlots() do
     local item = container:GetItemInSlot(slot)
     if item and item:IsValid() then
-      local fixed = false   -- ⚠️ 每件物品独立判定（不能用函数级 did，否则没修的也 push repaired）
+      local fixed = false -- ⚠️ 每件物品独立判定（不能用函数级 did，否则没修的也 push repaired）
       if item.components.finiteuses and item.components.finiteuses:GetPercent() < 0.9999 then
         item.components.finiteuses:SetPercent(1.0); fixed = true
       elseif item.components.fueled and item.components.fueled:GetPercent() < 0.9999 then
@@ -2247,7 +2398,9 @@ local purple_power_fn = MakeGemPowerBtn(16, function(container)
         item.components.armor:SetPercent(1.0); fixed = true
       end
       -- ⭐ 只修未满的：已满的跳过，避免"什么都没变还扣宝石"
-      if fixed then item:PushEvent("repaired"); did = true end
+      if fixed then
+        item:PushEvent("repaired"); did = true
+      end
     end
   end
   return did
@@ -2301,7 +2454,7 @@ for prefab_name, world_key in pairs(POCKET_MAP) do
       if prefab_name == "hslot_container" then
         inst.components.container.widget.buttoninfo.fn = hslot_btn_fn
       elseif GEM_POWER_BTN_FN[prefab_name] ~= nil then
-        inst.components.container.widget.buttoninfo.fn = GEM_POWER_BTN_FN[prefab_name]  -- 紫/橙/黄专属增强
+        inst.components.container.widget.buttoninfo.fn = GEM_POWER_BTN_FN[prefab_name] -- 紫/橙/黄专属增强
       else
         inst.components.container.widget.buttoninfo.fn = sortonly_btn_fn
       end
@@ -2435,7 +2588,9 @@ if not GLOBAL.TheNet:IsDedicated() then
       if ThePlayer == nil or not ThePlayer:IsValid() then return end
       local hud = ThePlayer.HUD
       if hud == nil or hud:IsChatInputScreenOpen() or hud:IsPauseScreenOpen()
-          or hud:IsConsoleScreenOpen() then return end
+          or hud:IsConsoleScreenOpen() then
+        return
+      end
       local active = TheFrontEnd:GetActiveScreen()
       if active ~= nil and active.name ~= "HUD" then return end
       -- ⚠️ dial 挂在 Controls 实例（AddClassPostConstruct 的 self），
@@ -2495,7 +2650,7 @@ if not GLOBAL.TheNet:IsDedicated() then
               hit = dial:HitTest(sp.x, sp.y) ~= nil
             end
             self._hslot_dial_swallowed[key] = hit
-            if hit then return true end   -- 只挡世界输入，WASD 继续有效
+            if hit then return true end -- 只挡世界输入，WASD 继续有效
           elseif self._hslot_dial_swallowed[key] then
             self._hslot_dial_swallowed[key] = false
             return true
@@ -2511,7 +2666,7 @@ if not GLOBAL.TheNet:IsDedicated() then
           -- 复用现有通用 RPC：服务端 TogglePocketDimensionChest(player, key)
           SendModRPCToServer(MOD_RPC["hslot_pocket"]["toggle"], key)
         end,
-        config.moon_eye_unlock,   -- 解锁机制是否启用
+        config.moon_eye_unlock, -- 解锁机制是否启用
         function(key)
           -- 未解锁月眼点击 → 请求服务端扫描解锁（服务端验证持有）
           SendModRPCToServer(MOD_RPC["hslot_pocket"]["unlock"], key)
@@ -2568,7 +2723,6 @@ if not GLOBAL.TheNet:IsDedicated() then
       self.hslot_vault_root:SetScale(GLOBAL.TheFrontEnd:GetHUDScale())
       return old_SetHUDSize(self, ...)
     end
-
   end)
 
   AddClassPostConstruct("screens/playerhud", function(self)
@@ -2597,6 +2751,19 @@ if not GLOBAL.TheNet:IsDedicated() then
               end
             end
           end
+          -- ⭐ 5.0.1：红/绿官方口袋格子空间也响应 ESC（官方 ESC 只关制作栏/轮盘，不关容器）
+          for _, w in pairs(controls.containers) do
+            if w ~= nil and w._hslot_official_key ~= nil then
+              local rc = w.container ~= nil and w.container.replica ~= nil
+                  and w.container.replica.container or nil
+              if rc ~= nil then
+                rc:Close() -- 官方路径：同步 HUD + 服务端容器
+              else
+                w:Close()
+              end
+              return true
+            end
+          end
         end
       end
       return old_OnControl(self, control, down)
@@ -2608,7 +2775,7 @@ if not GLOBAL.TheNet:IsDedicated() then
   -- 所以要在我们的 Open hook 里（old_Open 之后）再把用户偏移套回去。
   local OFFICIAL_DRAG = { widget = nil }
   local OFFICIAL_POS_KEYS = {
-    shadow_container        = "hslot_official_pos_red",
+    shadow_container         = "hslot_official_pos_red",
     rabbitkinghorn_container = "hslot_official_pos_green",
   }
   local OFFICIAL_DEFAULT_Y = 220
@@ -2890,11 +3057,11 @@ if not GLOBAL.TheNet:IsDedicated() then
         local vault_root = nil
         if ThePlayer ~= nil and ThePlayer.HUD ~= nil and ThePlayer.HUD.controls ~= nil then
           vault_root = ThePlayer.HUD.controls.hslot_vault_root
-            or ThePlayer.HUD.controls.containerroot
+              or ThePlayer.HUD.controls.containerroot
         end
         vault_root = vault_root
-          or (ThePlayer ~= nil and ThePlayer.HUD)
-          or self.parent
+            or (ThePlayer ~= nil and ThePlayer.HUD)
+            or self.parent
         if vault_root ~= nil then
           vault_root:AddChild(list)
           list:MoveToFront()
@@ -2906,14 +3073,14 @@ if not GLOBAL.TheNet:IsDedicated() then
         if config.vault_debug then
           local rep = container.replica ~= nil and container.replica.container or nil
           local inv = (self.owner ~= nil and self.owner.replica ~= nil)
-            and self.owner.replica.inventory or nil
+              and self.owner.replica.inventory or nil
           local oc = inv ~= nil and inv:GetOpenContainers() or nil
           local in_oc = (oc ~= nil and oc[container] == true)
           print("[hslot][vault] client prefab=" .. tostring(container.prefab)
             .. " nums=" .. tostring(rep ~= nil and rep:GetNumSlots() or "nil")
             .. " isopen=" .. tostring(rep ~= nil and rep:IsOpen() or "nil")
             .. " widget_visible=" .. tostring(self.inst ~= nil and self.inst.entity ~= nil
-                and self.inst.entity:IsVisible() or "nil")
+              and self.inst.entity:IsVisible() or "nil")
             .. " in_opencontainers=" .. tostring(in_oc))
 
           -- 延后 1 秒再查一次：classified / opener 是异步同步的，
@@ -2934,10 +3101,10 @@ if not GLOBAL.TheNet:IsDedicated() then
                 for k in pairs(oc2) do
                   local r = k.replica ~= nil and k.replica.container or nil
                   detail = detail .. " [" .. tostring(k.prefab)
-                    .. " rep=" .. tostring(r ~= nil)
-                    .. " opener=" .. tostring(r ~= nil and r.opener ~= nil)
-                    .. " cls=" .. tostring(r ~= nil and r.classified ~= nil)
-                    .. " n=" .. tostring(r ~= nil and r:GetNumSlots() or -1) .. "]"
+                      .. " rep=" .. tostring(r ~= nil)
+                      .. " opener=" .. tostring(r ~= nil and r.opener ~= nil)
+                      .. " cls=" .. tostring(r ~= nil and r.classified ~= nil)
+                      .. " n=" .. tostring(r ~= nil and r:GetNumSlots() or -1) .. "]"
                 end
               end
               print("[hslot][vault] +1s in_opencontainers=" .. tostring(in_oc2)
@@ -3046,13 +3213,15 @@ if not GLOBAL.TheNet:IsDedicated() then
     greenmooneye = true,
     redmooneye = true,
     bluemooneye = true,
+    chester_eyebone = true, -- ⭐ 4.9.5：眼骨/星空本体同样显示灯泡+炫彩
+    hutch_fishbowl = true,
   }
 
   AddClassPostConstruct("widgets/itemtile", function(self, invitem)
     if invitem == nil or not MOONEYE_UI[invitem.prefab] then return end
 
     self._hslot_collect_label = self:AddChild(Text(NUMBERFONT, 38))
-    self._hslot_collect_label:SetPosition(24, -24, 0)  -- 右下角
+    self._hslot_collect_label:SetPosition(24, -24, 0) -- 右下角
     self._hslot_collect_label:SetClickable(false)
     self._hslot_collect_label:Hide()
 
@@ -3097,8 +3266,8 @@ if not GLOBAL.TheNet:IsDedicated() then
       StartColor()
     end
 
-    -- 0.5s 复核采集状态（物品/容器切换时 itemtile 可能复用）
-    self._hslot_collect_poll = self.inst:DoPeriodicTask(0.5, Refresh)
+    -- 状态纯由 netvar dirty 驱动：官方 itemtile 构造时绑定单个 invitem、不自复用，
+    -- 切物品/容器会销毁重建 itemtile → Bind 重新跑，不需要轮询复核（4.9.1 移除 0.5s 轮询）。
 
     local function Bind(tries)
       tries = tries or 0
@@ -3116,10 +3285,6 @@ if not GLOBAL.TheNet:IsDedicated() then
 
     self.inst:ListenForEvent("onremove", function()
       StopColor()
-      if self._hslot_collect_poll ~= nil then
-        self._hslot_collect_poll:Cancel()
-        self._hslot_collect_poll = nil
-      end
       if self._hslot_collect_label ~= nil then
         self._hslot_collect_label:Kill()
         self._hslot_collect_label = nil

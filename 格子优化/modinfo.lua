@@ -47,7 +47,7 @@ end
 
 --  基础信息
 name = en_zh("H-SLOT", "H-无限格子")
-version = "4.9"
+version = "5.1"
 description = en_zh("V" .. version .. "\n" .. [[
 󰀏 Your backpack wants a bigger home!
 
@@ -60,10 +60,9 @@ description = en_zh("V" .. version .. "\n" .. [[
 󰀰 Eyebone trades & fetches drops
 󰀄 Green repairs, red ages gear
 󰀃 Dial close hides all vaults, reopen restores
-󰀒 Inspect mooneye: toggle auto-collect + glow
-󰀏 Mooneye UI: bottom-right bulb + rainbow only when collecting
+󰀒 Moon eyes/eyebone/fishbowl: auto-collect
+󰀂 Trade whole stack at once
 󰀏 Sort is local: only your view reorders
-󰀏 Red/green panels: right-drag, left-click blank to reset
 Every feature has a switch 󰀏
 ]], "V" .. version .. "\n" .. [[
 󰀏 你的背包想要更大的房子！
@@ -77,10 +76,9 @@ Every feature has a switch 󰀏
 󰀰 眼骨星空：兑换+捡漏
 󰀄 绿眼修复，红眼做旧
 󰀃 关闭轮盘收起全部空间，再开自动恢复
-󰀒 右键检查月眼：切换自动拾取+炫彩
-󰀏 月眼开启拾取：右下角灯泡+炫彩，关闭不添加
+󰀒 右键月眼/眼骨/星空：自动拾取，存本体
+󰀂 整摞交易：一次兑换全部
 󰀏 排序只改自己界面，别人顺序不变
-󰀏 红绿格子也能右键拖动，左键空白复位
 功能都能单独开关 󰀏
 ]])
 author = "hehu"
@@ -202,29 +200,20 @@ configuration_options = {
     "Disables item exchange By Eye-bone/Star-sky"
   ),
   addTitle("Auto Collect Settings", "自动收集设置"),
-  -- 眼骨/星空自动收集范围配置
+  -- ⭐ 4.9.2：合并为单一选项——眼骨/星空/各色月眼共用，0=三类全部不自动收集
   {
-    name = "auto_get_range",
-    label = en_zh("Eye-bone/Star-sky Auto Collect Range", "眼骨/星空自动收集范围"),
-    hover = en_zh("How far you can Eye-bone/Star-sky Auto Collect", "眼骨/星空可以自动收集多远"),
+    name = "auto_collect_range",
+    label = en_zh("Auto Collect Range", "自动收集范围"),
+    hover = en_zh("Eye-bone / Fishbowl / all Mooneyes: 0 disables auto-collect for all", "眼骨/星空/各色月眼共用：0=全部不自动收集，其余=收集半径"),
     options = {
-      { description = "0", data = 0, hover = en_zh("No Auto Collect", "不自动采集") },
+      { description = "0", data = 0, hover = en_zh("Off: no auto collect", "关闭：三类都不自动收集") },
       { description = "6", data = 6.6, hover = en_zh("One and A Half Turfs Radius", "1.5个地皮远") },
       { description = "10", data = 10.6, hover = en_zh("2.5 * Turfs Radius", "2.5个地皮远") },
       { description = "16", data = 16.6, hover = en_zh("4 * Turfs Radius", "4个地皮远") },
       { description = "20", data = 20.6, hover = en_zh("5 * Turfs Radius", "5个地皮那么远") },
     },
-    default = 6.6
+    default = 10.6
   },
-  addConfig(
-    "mooneye_auto_collect",
-    "月眼自动拾取", "Mooneye Auto Collect",
-    false,
-    "右键检查地上的各色月眼：开空间的同时开启自动拾取到对应月眼空间+月眼炫彩，再检查一次关闭拾取（与空间开关独立；范围取自动收集范围）",
-    "Right-click inspect a ground mooneye: opens its space and toggles auto-collect into it + rainbow glow; inspect again to stop (independent of space toggle; uses auto-collect range)",
-    "开启：右键检查月眼切换自动拾取", "On: right-click inspect mooneye toggles auto-collect",
-    "关闭：只有眼骨/星空自动拾取", "Off: only eyebone/fishbowl auto-collect"
-  ),
   addTitle("Repair Settings", "自动修复设置"),
   addConfig(
     "repair_to_full",
