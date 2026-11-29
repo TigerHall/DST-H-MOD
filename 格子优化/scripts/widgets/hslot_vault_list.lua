@@ -93,7 +93,10 @@ local FLASH_SPEED = 1.6
 local DRAG_EXCLUDE_GRID = false
 
 local REFRESH_INTERVAL = 0.12
-local POLL_INTERVAL = 0.3
+-- ⭐ 5.1.1：满仓后 ContainerSignature 要遍历全部 160 格读 StackSize netvar，
+-- 0.3s 太密（4 个空间全开 = 每秒 2100+ 次 netvar 读取）。合并堆叠的视觉延迟放宽到
+-- 1s 完全可接受（那是唯一的轮询兜底场景，其余变化都走 itemget/itemlose 事件）。
+local POLL_INTERVAL = 1.0
 
 -- 面板由 modmain 挂到 hslot_vault_root（controls 下，GetHUDScale 跟随）。
 -- 面板自身不缩放；只有 gridroot 缩 0.6，和简存的分层完全一致。
@@ -1251,19 +1254,24 @@ function HslotVaultList:_SyncDisplayOrder(items, numslots)
             self._display_set[guid] = nil
         end
     end
-    local function FillHole(guid)
-        for i = 1, numslots do
-            if self._display_guids[i] == nil then
-                self._display_guids[i] = guid
-                return true
-            end
-        end
-        return false
-    end
+    -- ⭐ 5.1.1：FillHole 原写法每个新物品都从 1 扫到 numslots 找洞 = O(n²)，
+    -- 满仓整理那波（全部物品短暂离槽再放回）会跑 160×160 次。改成一次收集所有洞，
+    -- 之后 O(1) 弹出，整体 O(n)。
+    local holes = nil
     for slot = 1, numslots do
         local item = items[slot]
         if item ~= nil and item.GUID ~= nil and not self._display_set[item.GUID] then
-            if FillHole(item.GUID) then
+            if holes == nil then
+                holes = {}
+                for i = 1, numslots do
+                    if self._display_guids[i] == nil then
+                        holes[#holes + 1] = i
+                    end
+                end
+            end
+            local hole = table.remove(holes)
+            if hole ~= nil then
+                self._display_guids[hole] = item.GUID
                 self._display_set[item.GUID] = true
             end
         end
@@ -1281,16 +1289,29 @@ function HslotVaultList:RebuildViewSlots(items, numslots)
     self._view_slots = {}
     self._view_set = {}
     local used = {}
+    -- ⭐ 5.1.1：预先收集空槽队列 + 游标，替代原来「每个洞都从 1 扫到 numslots」
+    -- 的 O(n²) 内层循环。满仓整理那一波能省掉上万次迭代。
+    local free_slots = {}
+    for s = 1, numslots do
+        if items[s] == nil then
+            free_slots[#free_slots + 1] = s
+        end
+    end
+    local free_cursor = 1
     for i = 1, numslots do
         local guid = self._display_guids[i]
         local slot = (guid ~= nil) and self._guid_slot[guid] or nil
         if slot == nil then
-            -- 洞：优先用同序号空槽，被占就找第一个没用过的空槽
+            -- 洞：优先用同序号空槽，被占就从队列取下一个没用过的空槽 O(1)
             if items[i] == nil and not used[i] then
                 slot = i
             else
-                for s = 1, numslots do
-                    if items[s] == nil and not used[s] then slot = s; break end
+                while free_cursor <= #free_slots and used[free_slots[free_cursor]] do
+                    free_cursor = free_cursor + 1
+                end
+                if free_cursor <= #free_slots then
+                    slot = free_slots[free_cursor]
+                    free_cursor = free_cursor + 1
                 end
             end
         end
