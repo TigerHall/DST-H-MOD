@@ -19,6 +19,7 @@ local config = {
   -- 眼骨/星空配置
   item_trade_function = GetModConfigData("item_trade_function"),
   auto_get_range = GetModConfigData("auto_get_range"),
+  mooneye_auto_collect = GetModConfigData("mooneye_auto_collect"), -- ⭐ 4.8.1：地上月眼自动拾取到对应空间
   -- 自动修复配置
   repair_to_full = GetModConfigData("repair_to_full"),
   -- 定时整理配置
@@ -521,10 +522,12 @@ local function AddTradeComponent(inst)
   inst.components.trader.onaccept = OnGivenItem
 end
 
--- 定义自动收集函数
-local function AutoCollectItems(inst)
+-- 定义自动收集函数（target_key 缺省=兔洞，眼骨/星空走默认；月眼传各自空间 key）
+-- ⭐ 4.8.1：月眼自带 donotautopick 标签（官方 mooneye.lua），已在排除列表里 → 不会自收/互收
+local function AutoCollectItems(inst, target_key)
+  local target = target_key or "rabbitkinghorn"
   local collect_range = config.auto_get_range or 6.6
-  -- 查找眼骨周围6.6单位内的可拾取物品
+  -- 查找收集器周围范围内的可拾取物品
   local x, y, z = inst.Transform:GetWorldPosition()
   local items = TheSim:FindEntities(x, y, z, collect_range,
     { "_inventoryitem" },                                                           -- 包含标签
@@ -535,10 +538,10 @@ local function AutoCollectItems(inst)
   local has_collected = false
 
   if #items > 0 then
-    -- 获取兔洞容器
-    local rabbit_container = TheWorld:GetPocketDimensionContainer("rabbitkinghorn")
-    if rabbit_container and rabbit_container.components.container then
-      local container = rabbit_container.components.container
+    -- 获取目标月眼空间容器（眼骨/星空=兔洞，月眼=对应色）
+    local target_container = TheWorld:GetPocketDimensionContainer(target)
+    if target_container and target_container.components.container then
+      local container = target_container.components.container
 
       -- 尝试将物品放入容器
       for _, item in ipairs(items) do
@@ -567,6 +570,85 @@ local function AutoCollectItems(inst)
       end
     end
   end
+end
+
+-- 采集状态 netvar：两端都建（服务端 toggle 写、客户端装备栏 itemtile 按实例读）
+local function EnsureMooneyeCollectNetvar(inst)
+  if inst._hslot_collect_net == nil then
+    inst._hslot_collect_net = GLOBAL.net_bool(inst.GUID, "_hslot_collect_net", "hslotCollectDirty")
+  end
+end
+
+-- ⭐ 4.8.2：月眼自动采集改为「右键检查切换」——采集/炫彩是独立任务，不绑定空间开关
+-- 空间开关有多种触发方式（切斯特轮盘/H键/右键检查），采集只由右键检查月眼切换，二者互不干扰。
+-- 月眼自身带 donotautopick 标签（官方 mooneye.lua）→ 收集时自动排除，不会自收/互收。
+local function HueToRGB(hue)
+  return (math.sin(hue) + 1) / 2,
+         (math.sin(hue + 2.094) + 1) / 2,
+         (math.sin(hue + 4.189) + 1) / 2
+end
+
+local function SetupMooneyeAutoCollect(inst, target_key)
+  if not config.mooneye_auto_collect then return end
+  if config.auto_get_range <= 0 then return end
+
+  local collect_task = nil
+  local rainbow_task = nil
+  local rainbow_time = 0
+
+  local function StopRainbow()
+    if rainbow_task ~= nil then
+      rainbow_task:Cancel()
+      rainbow_task = nil
+    end
+    if inst.AnimState ~= nil then
+      inst.AnimState:SetAddColour(0, 0, 0, 0)  -- 还原本色
+    end
+  end
+
+  local function StartRainbow()
+    if rainbow_task ~= nil then return end
+    rainbow_time = 0
+    -- 月眼是 networked 实体（官方 mooneye.lua），服务端 AnimState 染色会同步客户端
+    rainbow_task = inst:DoPeriodicTask(0.05, function()
+      rainbow_time = rainbow_time + 0.05
+      local phase = (math.sin(rainbow_time * 2 * math.pi / 1.2) + 1) / 2
+      local intensity = phase * 0.6
+      local cr, cg, cb = HueToRGB(rainbow_time * 2 * math.pi / 1.6)
+      if inst.AnimState ~= nil then
+        inst.AnimState:SetAddColour(cr * intensity, cg * intensity, cb * intensity, 0)
+      end
+    end)
+  end
+
+  -- 右键检查该月眼时调用：toggle 采集任务 + 炫彩（与空间开关完全独立）
+  inst._hslot_toggle_collect = function(viewer)
+    if collect_task ~= nil then
+      collect_task:Cancel()
+      collect_task = nil
+      StopRainbow()
+      if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(false) end
+      if viewer ~= nil and viewer.components.talker ~= nil then
+        viewer.components.talker:Say("月眼自动采集已关闭")
+      end
+    else
+      collect_task = inst:DoPeriodicTask(1.6, AutoCollectItems, nil, target_key)
+      StartRainbow()
+      if inst._hslot_collect_net ~= nil then inst._hslot_collect_net:set(true) end
+      if viewer ~= nil and viewer.components.talker ~= nil then
+        viewer.components.talker:Say("月眼自动采集已开启")
+      end
+    end
+  end
+
+  -- 月眼消失时清理任务，防泄漏
+  inst:ListenForEvent("onremove", function()
+    if collect_task ~= nil then
+      collect_task:Cancel()
+      collect_task = nil
+    end
+    StopRainbow()
+  end)
 end
 
 -- 每6秒修复容器内物品：耐久/燃料/护甲/新鲜度恢复至100%（跳过 ≤1% 将毁的物品，使用 0.9999 避免浮点精度将 100% 误判）
@@ -870,6 +952,52 @@ local function TogglePocketDimensionChestFromItem(viewer, container_key)
   end
   TogglePocketDimensionChest(viewer, container_key)
 end
+
+-- ===== 4.8.1：切斯特轮盘 UI 开合 → 关闭全部月眼空间 / 恢复关闭前打开的空间 =====
+-- 关闭 UI：记录当前玩家打开了哪几个空间，再逐个 Close（只关本人视图，不影响他人）。
+-- 再打开 UI：只重新 Open 记录的那几个（解锁门禁仍生效）；关闭期间用户用其他方式开的空间不动。
+local ALL_POCKET_KEYS = { "hslot", "purple_fish", "orange_fish", "yellow_fish", "rabbitkinghorn", "shadow" }
+local DIAL_SPACE_SNAPSHOT = {} -- [userid] = { [key] = true }
+
+AddModRPCHandler("hslot_pocket", "ui_close_all", function(player)
+  if player == nil or not player:IsValid() or player.userid == nil then return end
+  if not TheWorld.ismastersim then return end
+  local snapshot = {}
+  for _, key in ipairs(ALL_POCKET_KEYS) do
+    local chest = TheWorld:GetPocketDimensionContainer(key)
+    if chest ~= nil and chest.components.container ~= nil
+        and chest.components.container:IsOpenedBy(player) then
+      snapshot[key] = true
+      chest.components.container:Close(player)
+    end
+  end
+  DIAL_SPACE_SNAPSHOT[player.userid] = snapshot
+  if config.vault_debug then
+    local cnt = 0
+    for _ in pairs(snapshot) do cnt = cnt + 1 end
+    print("[hslot][dial] ui_close_all uid=" .. tostring(player.userid) .. " closed=" .. cnt)
+  end
+end)
+
+AddModRPCHandler("hslot_pocket", "ui_restore", function(player)
+  if player == nil or not player:IsValid() or player.userid == nil then return end
+  if not TheWorld.ismastersim then return end
+  local snapshot = DIAL_SPACE_SNAPSHOT[player.userid]
+  if snapshot == nil then return end
+  for key in pairs(snapshot) do
+    -- 解锁门禁仍生效：关闭期间解锁被清掉的空间不再恢复
+    if IsUnlocked(player.userid, key) then
+      local chest = TheWorld:GetPocketDimensionContainer(key)
+      if chest ~= nil and chest.components.container ~= nil
+          and not chest.components.container:IsOpenedBy(player) then
+        chest.components.container:Open(player)
+      end
+    end
+  end
+  if config.vault_debug then
+    print("[hslot][dial] ui_restore uid=" .. tostring(player.userid))
+  end
+end)
 
 -- 快捷键 H 开关蓝月眼空间（客户端发 RPC，服务端真正开关）。
 -- 参考「简易宠物增强 3587643283」modmain.lua:661 的
@@ -1732,12 +1860,16 @@ end)
 -- 黄色月眼：地图揭示月台/中庭柱子 + 开箱子（可同步触发）
 -- 地面 → room:MoonbaseOne（月亮石布景） | 洞穴 → entity:pillar_atrium（中庭柱子）
 AddPrefabPostInit("yellowmooneye", function(inst)
+  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
+  SetupMooneyeAutoCollect(inst, "yellow_fish")  -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     if viewer and viewer:HasTag("player") and viewer:IsValid() then
+      -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关，不受 colormooneye_toggle 影响）
+      if inst._hslot_toggle_collect then inst._hslot_toggle_collect(viewer) end
       if config.mooneye_map_reveal then
         RevealSetPieceLocation(viewer, {
           { type = "room", keyword = "Moonbase", label = "月亮石[地面]" },
@@ -1755,12 +1887,16 @@ end)
 -- 橙色月眼：地图揭示宠物巢穴/梦魇疯猪 + 开箱子（可同步触发）
 -- entity:critterlab（宠物巢穴）有显式 tag 可靠 | entity:daywalker 梦魇疯猪
 AddPrefabPostInit("orangemooneye", function(inst)
+  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
+  SetupMooneyeAutoCollect(inst, "orange_fish")  -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     if viewer and viewer:HasTag("player") and viewer:IsValid() then
+      -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关）
+      if inst._hslot_toggle_collect then inst._hslot_toggle_collect(viewer) end
       if config.mooneye_map_reveal then
         RevealSetPieceLocation(viewer, {
           { type = "entity", prefab = "critterlab", label = "宠物巢穴[地面]" },
@@ -1780,12 +1916,16 @@ end)
 -- 地面 → room:PigKingdom（猪王布景）→ room:Deciduous（格罗姆池塘）
 -- 洞穴 → room:Walled（迷宫废墟）→ room:RuinedCity（远古遗迹）
 AddPrefabPostInit("purplemooneye", function(inst)
+  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
+  SetupMooneyeAutoCollect(inst, "purple_fish")  -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
     if viewer and viewer:HasTag("player") and viewer:IsValid() then
+      -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关）
+      if inst._hslot_toggle_collect then inst._hslot_toggle_collect(viewer) end
       if config.mooneye_map_reveal then
         RevealSetPieceLocation(viewer, {
           { type = "room", keyword = "PigKing", label = "猪王花园[地面]" },
@@ -1862,12 +2002,19 @@ end)
 
 -- 绿色月眼打开兔洞格子
 AddPrefabPostInit("greenmooneye", function(inst)
+  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
+  SetupMooneyeAutoCollect(inst, "rabbitkinghorn")  -- ⭐ 4.8.2：右键检查切换自动采集
   -- 劫持检查方法，调用通用抽象函数
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
+    -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关）
+    if viewer and viewer:HasTag("player") and viewer:IsValid()
+        and inst._hslot_toggle_collect then
+      inst._hslot_toggle_collect(viewer)
+    end
     if config.colormooneye_toggle then
       TogglePocketDimensionChestFromItem(viewer, "rabbitkinghorn")
     end
@@ -1877,12 +2024,19 @@ end)
 
 -- 红色月眼打开暗影格子
 AddPrefabPostInit("redmooneye", function(inst)
+  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
+  SetupMooneyeAutoCollect(inst, "shadow")  -- ⭐ 4.8.2：右键检查切换自动采集
   -- 劫持检查方法，调用通用抽象函数
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
+    -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关）
+    if viewer and viewer:HasTag("player") and viewer:IsValid()
+        and inst._hslot_toggle_collect then
+      inst._hslot_toggle_collect(viewer)
+    end
     if config.colormooneye_toggle then
       TogglePocketDimensionChestFromItem(viewer, "shadow")
     end
@@ -1892,11 +2046,18 @@ end)
 
 -- 蓝色月眼打开自制格子（古董船 4x4 空间）
 AddPrefabPostInit("bluemooneye", function(inst)
+  EnsureMooneyeCollectNetvar(inst)  -- 两端都建采集状态 netvar（装备栏 itemtile 用）
   if not TheWorld.ismastersim then
     return inst
   end
+  SetupMooneyeAutoCollect(inst, "hslot")  -- ⭐ 4.8.2：右键检查切换自动采集
   local old_GetDescription = inst.components.inspectable.GetDescription
   inst.components.inspectable.GetDescription = function(self, viewer)
+    -- ⭐ 4.8.2：右键检查切换自动采集（独立于空间开关）
+    if viewer and viewer:HasTag("player") and viewer:IsValid()
+        and inst._hslot_toggle_collect then
+      inst._hslot_toggle_collect(viewer)
+    end
     if config.colormooneye_toggle then
       TogglePocketDimensionChestFromItem(viewer, "hslot")
     end
@@ -1955,8 +2116,8 @@ local function hslot_btn_fn(inst, doer)
       end
     end
 
-    -- 3. 宝石数 > 10 才消耗 1 个执行增强效果
-    if gem_total > 10 then
+    -- 3. 宝石数 ≥ 16 才消耗 1 个执行增强效果（4.8.3：四色门槛统一为 16）
+    if gem_total >= 16 then
       local has_effect = false
 
       -- 给所有可堆叠物品各增加 16 数量
@@ -2071,8 +2232,8 @@ local function MakeGemPowerBtn(min_gems, effect_fn, say_text)
   end
 end
 
--- 紫：消耗 5 颗 → 容器内装备耐久/燃料/护甲修满（食物不在紫的范畴，归黄）
-local purple_power_fn = MakeGemPowerBtn(5, function(container)
+-- 紫：消耗 16 颗 → 容器内装备耐久/燃料/护甲修满（食物不在紫的范畴，归黄）
+local purple_power_fn = MakeGemPowerBtn(16, function(container)
   local did = false
   for slot = 1, container:GetNumSlots() do
     local item = container:GetItemInSlot(slot)
@@ -2092,8 +2253,8 @@ local purple_power_fn = MakeGemPowerBtn(5, function(container)
   return did
 end, "装备焕然一新 󰀏󰀏󰀏")
 
--- 橙：消耗 15 颗 → 容器内所有可堆叠物 ×2（比蓝眼 +16 强，但要更多宝石）
-local orange_power_fn = MakeGemPowerBtn(15, function(container)
+-- 橙：消耗 16 颗 → 容器内所有可堆叠物 ×2（门槛与蓝/紫/黄统一）
+local orange_power_fn = MakeGemPowerBtn(16, function(container)
   local did = false
   for slot = 1, container:GetNumSlots() do
     local item = container:GetItemInSlot(slot)
@@ -2107,8 +2268,8 @@ local orange_power_fn = MakeGemPowerBtn(15, function(container)
   return did
 end, "堆塔翻倍！ 󰀏󰀏󰀏")
 
--- 黄：消耗 5 颗 → 容器内所有食物新鲜度拉满（趣味台词）
-local yellow_power_fn = MakeGemPowerBtn(5, function(container)
+-- 黄：消耗 16 颗 → 容器内所有食物新鲜度拉满（趣味台词）
+local yellow_power_fn = MakeGemPowerBtn(16, function(container)
   local did = false
   for slot = 1, container:GetNumSlots() do
     local item = container:GetItemInSlot(slot)
@@ -2358,6 +2519,14 @@ if not GLOBAL.TheNet:IsDedicated() then
         function()
           -- ⭐ 4.6.2：轮盘打开/关闭 → 后台扫描解锁（彩虹全解锁 + 逐月眼），静默
           SendModRPCToServer(MOD_RPC["hslot_pocket"]["scan_unlock"])
+        end,
+        function()
+          -- ⭐ 4.8.1：关闭切斯特轮盘 → 关全部月眼空间并记录快照
+          SendModRPCToServer(MOD_RPC["hslot_pocket"]["ui_close_all"])
+        end,
+        function()
+          -- ⭐ 4.8.1：打开切斯特轮盘 → 恢复关闭前打开的那几个空间
+          SendModRPCToServer(MOD_RPC["hslot_pocket"]["ui_restore"])
         end
       ))
       local dial = self.hslot_chester_dial
@@ -2434,6 +2603,42 @@ if not GLOBAL.TheNet:IsDedicated() then
     end
   end)
 
+  -- ⭐ 4.8.4：红/绿官方口袋格子空间的「右键拖动 + 复位」共享状态。
+  -- 官方 ContainerWidget:Open 会按 widget.pos=(0,220) 重设位置，
+  -- 所以要在我们的 Open hook 里（old_Open 之后）再把用户偏移套回去。
+  local OFFICIAL_DRAG = { widget = nil }
+  local OFFICIAL_POS_KEYS = {
+    shadow_container        = "hslot_official_pos_red",
+    rabbitkinghorn_container = "hslot_official_pos_green",
+  }
+  local OFFICIAL_DEFAULT_Y = 220
+  local OFFICIAL_OFFSET_CACHE = {}
+  local function LoadOfficialOffset(key)
+    if OFFICIAL_OFFSET_CACHE[key] ~= nil then return OFFICIAL_OFFSET_CACHE[key] end
+    TheSim:GetPersistentString(key, function(ok, data)
+      if not ok or type(data) ~= "string" or data == "" then return end
+      local sx, sy = string.match(data, "([%-%d%.]+),([%-%d%.]+)")
+      if sx == nil or sy == nil then return end
+      OFFICIAL_OFFSET_CACHE[key] = Vector3(tonumber(sx), tonumber(sy), 0)
+      -- 异步读盘回来时面板可能已经开着 → 给同 key 的所有实例补套一次
+      local hud = ThePlayer ~= nil and ThePlayer.HUD or nil
+      local containers = (hud ~= nil and hud.controls ~= nil) and hud.controls.containers or nil
+      if containers ~= nil then
+        for _, w in pairs(containers) do
+          if w ~= nil and w._hslot_official_key == key and w.inst ~= nil and w.inst:IsValid()
+              and w._hslotApplyOfficialPos ~= nil then
+            w:_hslotApplyOfficialPos()
+          end
+        end
+      end
+    end)
+    return nil
+  end
+  local function SaveOfficialOffset(key, off)
+    OFFICIAL_OFFSET_CACHE[key] = off
+    TheSim:SetPersistentString(key, string.format("%.2f,%.2f", off.x, off.y), false)
+  end
+
   AddClassPostConstruct("widgets/containerwidget", function(self)
     -- ⚠️ HslotVaultList 是 Widget（不是 EntityScript），没有 IsValid() 方法。
     -- 之前 self._hslot_list:IsValid() 在开关蓝眼仓库时抛
@@ -2493,6 +2698,156 @@ if not GLOBAL.TheNet:IsDedicated() then
       return old_Show(widget, ...)
     end
 
+    -- ===== 4.8.4：红/绿官方口袋格子空间加「右键拖动 + 复位」=====
+    -- 只给 shadow_container / rabbitkinghorn_container 装；其他容器完全不受影响。
+    -- 复位：中键整块面板 / 左键点面板空白背景（格子与按钮区照常取物、点按钮）。
+    self._hslotRefreshOfficialScale = function(w)
+      local old_local = w:GetPosition()
+      local old_world = w:GetWorldPosition()
+      w:SetPosition(old_local + Vector3(10, 10, 0))
+      local new_world = w:GetWorldPosition()
+      w:SetPosition(old_local)
+      local wx, wy = new_world.x - old_world.x, new_world.y - old_world.y
+      w._hslot_ws = Vector3(
+        (wx ~= 0) and (10 / wx) or 1,
+        (wy ~= 0) and (10 / wy) or 1,
+        1
+      )
+    end
+
+    self._hslotIsOverOfficialPanel = function(w)
+      if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
+      local m = TheInput:GetScreenPosition()
+      local wp = w:GetWorldPosition()
+      local s = w._hslot_ws
+      local lx, ly = (m.x - wp.x) * s.x, (m.y - wp.y) * s.y
+      -- 官方 3x4 格中心 ±75/±112.5（widget 局部），按钮在 (0,-190)
+      return math.abs(lx) <= 130 and ly <= 150 and ly >= -220
+    end
+
+    self._hslotIsOverOfficialBackground = function(w)
+      if not w:_hslotIsOverOfficialPanel() then return false end
+      local m = TheInput:GetScreenPosition()
+      for _, slot in pairs(w.inv or {}) do
+        if slot ~= nil and slot.HitTest ~= nil and slot:HitTest(m.x, m.y) ~= nil then
+          return false
+        end
+      end
+      if w.button ~= nil and w.button.HitTest ~= nil
+          and w.button:HitTest(m.x, m.y) ~= nil then
+        return false
+      end
+      return true
+    end
+
+    self._hslotApplyOfficialPos = function(w)
+      local key = w._hslot_official_key
+      if key == nil then return end
+      local off = LoadOfficialOffset(key) or Vector3(0, 0, 0)
+      w._hslot_official_offset = off
+      w:SetPosition(off.x, OFFICIAL_DEFAULT_Y + off.y, 0)
+      -- 出屏兜底：直接回屏幕正中（不回默认位置，避免某些分辨率下照样看不到）
+      local wp = w:GetWorldPosition()
+      local sw, sh = TheSim:GetScreenSize()
+      if wp.x < -20 or wp.x > sw + 20 or wp.y < -20 or wp.y > sh + 20 then
+        w._hslot_official_offset = Vector3(0, -OFFICIAL_DEFAULT_Y, 0)
+        w:SetPosition(0, 0, 0)
+        SaveOfficialOffset(key, w._hslot_official_offset)
+      end
+    end
+
+    self._hslotResetOfficialPos = function(w)
+      local key = w._hslot_official_key
+      if key == nil then return end
+      w._hslot_official_offset = Vector3(0, 0, 0)
+      w:SetPosition(0, OFFICIAL_DEFAULT_Y, 0)
+      SaveOfficialOffset(key, w._hslot_official_offset)
+    end
+
+    self._hslotStartOfficialDrag = function(w)
+      if w._hslot_draghandler ~= nil then return end
+      if OFFICIAL_DRAG.widget ~= nil and OFFICIAL_DRAG.widget ~= w then return end
+      OFFICIAL_DRAG.widget = w
+      if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
+      -- 起始快照法：全程不读实时 GetWorldPosition，避免自反馈抖动
+      local m = TheInput:GetScreenPosition()
+      local p = w:GetPosition()
+      w._hslot_m_start = Vector3(m.x, m.y, 0)
+      w._hslot_p_start = Vector3(p.x, p.y, p.z)
+      w._hslot_draghandler = TheInput:AddMoveHandler(function(x, y)
+        if not TheInput:IsMouseDown(GLOBAL.MOUSEBUTTON_RIGHT) then
+          w:_hslotEndOfficialDrag()
+          return
+        end
+        local s = w._hslot_ws
+        w:SetPosition(
+          w._hslot_p_start.x + (x - w._hslot_m_start.x) * s.x,
+          w._hslot_p_start.y + (y - w._hslot_m_start.y) * s.y,
+          0
+        )
+      end)
+    end
+
+    self._hslotEndOfficialDrag = function(w)
+      if OFFICIAL_DRAG.widget == w then OFFICIAL_DRAG.widget = nil end
+      if w._hslot_draghandler ~= nil then
+        w._hslot_draghandler:Remove()
+        w._hslot_draghandler = nil
+      end
+      w._hslot_m_start = nil
+      w._hslot_p_start = nil
+      local key = w._hslot_official_key
+      if key == nil then return end
+      local wp = w:GetWorldPosition()
+      local sw, sh = TheSim:GetScreenSize()
+      if wp.x < -20 or wp.x > sw + 20 or wp.y < -20 or wp.y > sh + 20 then
+        w._hslot_official_offset = Vector3(0, -OFFICIAL_DEFAULT_Y, 0)
+        w:SetPosition(0, 0, 0)
+      else
+        local p = w:GetPosition()
+        w._hslot_official_offset = Vector3(p.x, p.y - OFFICIAL_DEFAULT_Y, 0)
+      end
+      SaveOfficialOffset(key, w._hslot_official_offset)
+    end
+
+    self._hslotRemoveOfficialInput = function(w)
+      if w._hslot_mousebtn ~= nil then
+        w._hslot_mousebtn:Remove()
+        w._hslot_mousebtn = nil
+      end
+      if w._hslot_draghandler ~= nil then
+        w._hslot_draghandler:Remove()
+        w._hslot_draghandler = nil
+      end
+      if OFFICIAL_DRAG.widget == w then OFFICIAL_DRAG.widget = nil end
+    end
+
+    self._hslotInstallOfficialInput = function(w)
+      w:_hslotRemoveOfficialInput()
+      w._hslot_mousebtn = TheInput:AddMouseButtonHandler(function(button, down)
+        if w._hslot_official_key == nil then return end
+        if button ~= GLOBAL.MOUSEBUTTON_RIGHT and button ~= GLOBAL.MOUSEBUTTON_MIDDLE
+            and button ~= GLOBAL.MOUSEBUTTON_LEFT then
+          return
+        end
+        if down then
+          if button == GLOBAL.MOUSEBUTTON_RIGHT then
+            -- 格子上右键仍是"查看物品"，只有面板空白区才抓来拖
+            if w:_hslotIsOverOfficialPanel() and w:_hslotIsOverOfficialBackground() then
+              w:_hslotStartOfficialDrag()
+            end
+          elseif button == GLOBAL.MOUSEBUTTON_MIDDLE then
+            if w:_hslotIsOverOfficialPanel() then w:_hslotResetOfficialPos() end
+          elseif button == GLOBAL.MOUSEBUTTON_LEFT then
+            -- 左键点空白背景复位；格子/按钮区不拦，取物和点按钮照常
+            if w:_hslotIsOverOfficialBackground() then w:_hslotResetOfficialPos() end
+          end
+        elseif button == GLOBAL.MOUSEBUTTON_RIGHT and w._hslot_draghandler ~= nil then
+          w:_hslotEndOfficialDrag()
+        end
+      end)
+    end
+
     local old_Open = self.Open
     self.Open = function(self, container, doer)
       local theme = (container ~= nil) and VAULT_THEMES[container.prefab] or nil
@@ -2507,6 +2862,12 @@ if not GLOBAL.TheNet:IsDedicated() then
       local prefab = container and container.prefab
       if (prefab == "rabbitkinghorn_container" or prefab == "shadow_container") and self.button then
         self.button:SetTextSize(36)
+      end
+      -- ⭐ 4.8.4：官方红/绿口袋格子加拖动复位（old_Open 已按 (0,220) 定位，这里套回用户偏移）
+      if prefab == "rabbitkinghorn_container" or prefab == "shadow_container" then
+        self._hslot_official_key = OFFICIAL_POS_KEYS[prefab]
+        self:_hslotApplyOfficialPos()
+        self:_hslotInstallOfficialInput()
       end
 
       -- 四色口袋空间：官方网格只有 16~20 个槽位，但容量已经扩到 160，
@@ -2621,6 +2982,9 @@ if not GLOBAL.TheNet:IsDedicated() then
 
     local old_Close = self.Close
     self.Close = function(self, ...)
+      -- ⭐ 4.8.4：红/绿官方格子的拖动/复位输入随关闭一起拆掉，防重复注册
+      self:_hslotRemoveOfficialInput()
+      self._hslot_official_key = nil
       local was_suppressed = self._hslot_suppress
       self._hslot_suppress = false
       if self._hslot_list ~= nil then
@@ -2635,6 +2999,12 @@ if not GLOBAL.TheNet:IsDedicated() then
         end
       end
       return old_Close(self, ...)
+    end
+
+    local old_Kill = self.Kill
+    self.Kill = function(w, ...)
+      w:_hslotRemoveOfficialInput()
+      return old_Kill(w, ...)
     end
   end)
 end
@@ -2658,5 +3028,102 @@ if not GLOBAL.TheNet:IsDedicated() then
       -- 无位置参数（常规 ShowMap 调用），走原版逻辑
       _ShowMap(self, world_position)
     end
+  end)
+end
+
+-- ⭐ 4.8.6：月眼物品格 UI —— 仅在自动采集开启时显示右下角灯泡 + 炫彩；关闭则完全不添加。
+--    ⚠️ 月眼没有 equippable 组件，不能用 IsEquipped() 门禁（4.8.5 就是因此一直不显示）。
+if not GLOBAL.TheNet:IsDedicated() then
+  local Text = GLOBAL.require("widgets/text")
+  local NUMBERFONT = GLOBAL.NUMBERFONT
+  local GLYPH_BULB = "\243\176\128\143" -- 󰀏 灯泡=开（与手杖 hcane_gem_status 同一字形）
+
+  local MOONEYE_UI =
+  {
+    yellowmooneye = true,
+    orangemooneye = true,
+    purplemooneye = true,
+    greenmooneye = true,
+    redmooneye = true,
+    bluemooneye = true,
+  }
+
+  AddClassPostConstruct("widgets/itemtile", function(self, invitem)
+    if invitem == nil or not MOONEYE_UI[invitem.prefab] then return end
+
+    self._hslot_collect_label = self:AddChild(Text(NUMBERFONT, 38))
+    self._hslot_collect_label:SetPosition(24, -24, 0)  -- 右下角
+    self._hslot_collect_label:SetClickable(false)
+    self._hslot_collect_label:Hide()
+
+    -- 炫彩跑马灯：与手杖一致，1.6s 一圈；只在采集开启时给灯泡 + 图标上色
+    local color_time = 0
+    local color_task = nil
+    local function StopColor()
+      if color_task ~= nil then
+        color_task:Cancel()
+        color_task = nil
+      end
+      color_time = 0
+      if self.image ~= nil then self.image:SetTint(1, 1, 1, 1) end
+    end
+    local function StartColor()
+      if color_task ~= nil then return end
+      color_task = self.inst:DoPeriodicTask(0.05, function()
+        color_time = color_time + 0.05
+        local cr, cg, cb = HueToRGB(color_time * 2 * math.pi / 1.6)
+        if self._hslot_collect_label ~= nil and self._hslot_collect_label.shown then
+          self._hslot_collect_label:SetColour(cr, cg, cb, 1)
+        end
+        if self.image ~= nil then
+          self.image:SetTint(cr * 0.4 + 0.6, cg * 0.4 + 0.6, cb * 0.4 + 0.6, 1)
+        end
+      end)
+    end
+
+    local function Refresh()
+      if self._hslot_collect_label == nil or self.item == nil then return end
+      local on = self.item._hslot_collect_net ~= nil
+          and self.item._hslot_collect_net:value() == true or false
+      if not on then
+        -- 没开自动拾取：什么都不加（无灯泡、无炫彩）
+        self._hslot_collect_label:Hide()
+        StopColor()
+        return
+      end
+      -- 开：右下角灯泡 + 炫彩
+      self._hslot_collect_label:SetString(GLYPH_BULB)
+      self._hslot_collect_label:Show()
+      StartColor()
+    end
+
+    -- 0.5s 复核采集状态（物品/容器切换时 itemtile 可能复用）
+    self._hslot_collect_poll = self.inst:DoPeriodicTask(0.5, Refresh)
+
+    local function Bind(tries)
+      tries = tries or 0
+      local item = self.item
+      if item == nil or item._hslot_collect_net == nil then
+        if tries < 60 and self.inst ~= nil and self.inst:IsValid() then
+          self.inst:DoTaskInTime(0.1, function() Bind(tries + 1) end)
+        end
+        return
+      end
+      self.inst:ListenForEvent("hslotCollectDirty", Refresh, item)
+      Refresh()
+    end
+    Bind()
+
+    self.inst:ListenForEvent("onremove", function()
+      StopColor()
+      if self._hslot_collect_poll ~= nil then
+        self._hslot_collect_poll:Cancel()
+        self._hslot_collect_poll = nil
+      end
+      if self._hslot_collect_label ~= nil then
+        self._hslot_collect_label:Kill()
+        self._hslot_collect_label = nil
+      end
+    end)
   end)
 end

@@ -47,8 +47,8 @@ end
 
 --  基础信息
 name = en_zh("H-SLOT", "H-无限格子")
-version = "4.7"
-description = en_zh("V" .. version .. [[
+version = "4.9"
+description = en_zh("V" .. version .. "\n" .. [[
 󰀏 Your backpack wants a bigger home!
 
 󰀞 Chester & Hutch: never spoil
@@ -59,8 +59,13 @@ description = en_zh("V" .. version .. [[
 󰀐 Pig King, Glommer, wormholes
 󰀰 Eyebone trades & fetches drops
 󰀄 Green repairs, red ages gear
+󰀃 Dial close hides all vaults, reopen restores
+󰀒 Inspect mooneye: toggle auto-collect + glow
+󰀏 Mooneye UI: bottom-right bulb + rainbow only when collecting
+󰀏 Sort is local: only your view reorders
+󰀏 Red/green panels: right-drag, left-click blank to reset
 Every feature has a switch 󰀏
-]], "V" .. version .. [[
+]], "V" .. version .. "\n" .. [[
 󰀏 你的背包想要更大的房子！
 
 󰀞 切斯特/哈奇：永不腐败
@@ -71,6 +76,11 @@ Every feature has a switch 󰀏
 󰀐 猪王/格罗姆/虫洞地图跳
 󰀰 眼骨星空：兑换+捡漏
 󰀄 绿眼修复，红眼做旧
+󰀃 关闭轮盘收起全部空间，再开自动恢复
+󰀒 右键检查月眼：切换自动拾取+炫彩
+󰀏 月眼开启拾取：右下角灯泡+炫彩，关闭不添加
+󰀏 排序只改自己界面，别人顺序不变
+󰀏 红绿格子也能右键拖动，左键空白复位
 功能都能单独开关 󰀏
 ]])
 author = "hehu"
@@ -206,6 +216,15 @@ configuration_options = {
     },
     default = 6.6
   },
+  addConfig(
+    "mooneye_auto_collect",
+    "月眼自动拾取", "Mooneye Auto Collect",
+    false,
+    "右键检查地上的各色月眼：开空间的同时开启自动拾取到对应月眼空间+月眼炫彩，再检查一次关闭拾取（与空间开关独立；范围取自动收集范围）",
+    "Right-click inspect a ground mooneye: opens its space and toggles auto-collect into it + rainbow glow; inspect again to stop (independent of space toggle; uses auto-collect range)",
+    "开启：右键检查月眼切换自动拾取", "On: right-click inspect mooneye toggles auto-collect",
+    "关闭：只有眼骨/星空自动拾取", "Off: only eyebone/fishbowl auto-collect"
+  ),
   addTitle("Repair Settings", "自动修复设置"),
   addConfig(
     "repair_to_full",

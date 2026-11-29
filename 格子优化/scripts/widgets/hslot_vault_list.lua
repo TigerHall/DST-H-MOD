@@ -978,7 +978,9 @@ function HslotVaultList:SetFilter(id)
     self:RefreshData()
 end
 
--- 整理按钮：和官方 ContainerWidget 的按钮走同一条 RPC
+-- 整理按钮：先做「本地显示排序」，再照旧发官方 RPC。
+-- ⭐ 4.8.4：显示顺序按物品身份(GUID)冻结，不按槽位号。服务端整理只是搬槽位，
+--    别的玩家的 _display_guids 没变 → 看到的顺序不变；自己点整理才改自己的序列。
 -- （networkclientrpc.lua:528 会校验 IsOpenedBy + validfn，再调用服务端 hslot_btn_fn）
 function HslotVaultList:DoSortButton()
     local inst = self.container_inst
@@ -989,10 +991,44 @@ function HslotVaultList:DoSortButton()
     if rep == nil or rep:IsBusy() then
         return
     end
+    -- 只重排「自己这一份」的显示身份序列，服务端槽位一个都不动
+    self:SortDisplayLocal()
     -- 整理是服务端异步做的，会连续来好几波物品变动事件。
     -- 用时间窗盖住整段过程：期间每次刷新都回顶、也不跟着物品乱跳
     self._scroll_top_until = GetTime() + 1.2
+    self:RefreshData()
+    -- 仍发 RPC：服务端负责合并堆叠 + 彩虹宝石增强（蓝+16/复制、紫修、橙翻倍、黄保鲜）
     SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
+end
+
+-- ⭐ 4.8.4：把当前显示身份序列按 prefab 排序（和服务端 ArrangeContainerItems 同一判据）。
+-- 只改本地 _display_guids，不动容器槽位 → 其他玩家界面不受影响。
+function HslotVaultList:SortDisplayLocal()
+    if self.container == nil then return end
+    local items = self.container:GetItems() or {}
+    local numslots = self.container:GetNumSlots() or 0
+    self:_SyncDisplayOrder(items, numslots)
+    local order = {}
+    for i = 1, numslots do
+        local guid = self._display_guids[i]
+        local slot = (guid ~= nil) and self._guid_slot[guid] or nil
+        local item = slot ~= nil and items[slot] or nil
+        if item ~= nil then
+            order[#order + 1] = { guid = guid, prefab = item.prefab }
+        end
+    end
+    table.sort(order, function(a, b) return a.prefab < b.prefab end)
+    self._display_guids = {}
+    self._display_set = {}
+    for i = 1, numslots do
+        local e = order[i]
+        local guid = (e ~= nil) and e.guid or nil
+        self._display_guids[i] = guid
+        if guid ~= nil then self._display_set[guid] = true end
+    end
+    -- 强制下一帧按新序列重建冻结布局
+    self._view_slots = nil
+    self._view_set = nil
 end
 
 function HslotVaultList:QueueRefresh()
@@ -1113,14 +1149,11 @@ function HslotVaultList:RefreshData()
         end
     end
 
-    -- ⚠️ 布局是「冻结」的：只在 打开面板 / 切筛选 / 点整理 时重排（压缩成列表），
-    -- 中途拿走物品**不重排**——那一格清空留着，后面的物品不会缩上来。
-    -- 这样既是筛选后的紧凑列表，又不会一取东西就整片刷新跳动。
-    local rebuild = (self._scroll_top_until ~= nil and GetTime() <= self._scroll_top_until)
-        or self._view_slots == nil
-    if rebuild then
-        self:RebuildViewSlots(items, numslots)
-    end
+    -- ⭐ 4.8.4：每次都按「身份序列 → 当前槽位」重算映射。
+    -- 服务端整理 / 别的玩家取物会把物品搬到别的槽位，不重算的话我这边同一批物品
+    -- 就跟着换位了。_display_guids 本身只在自己点整理时才变，
+    -- 取走物品原位留洞 → 保留原来的「冻结布局」手感（后面的物品不会缩上来）。
+    self:RebuildViewSlots(items, numslots)
 
     for i = 1, #self._view_slots do
         local slot = self._view_slots[i]
@@ -1176,19 +1209,98 @@ function HslotVaultList:RefreshData()
     end
 end
 
--- 重建「冻结布局」：当前筛选下匹配的槽位列表（按槽位顺序压缩）
+-- ⭐ 4.8.4：显示顺序按「物品身份 GUID」冻结，不按槽位号。
+-- 服务端整理会把物品搬到别的槽位；按槽位号冻结的话，别人一整理，
+-- 我这边同一批物品就跟着换位了。改成记 GUID 后，物品换槽也能找回原显示位置。
+-- _display_guids 是「固定长度 = numslots」的身份数组，空格留洞：
+--   · 取走物品 → 原位留洞，后面的物品不往前挤（保留原来的冻结布局手感）
+--   · 服务端换槽 → 按 GUID 找回新槽位，显示位置不变
+-- 首次打开 = 照服务端当前槽位顺序建身份序列（即"重新打开同步空间原本的顺序"）。
+function HslotVaultList:_SyncDisplayOrder(items, numslots)
+    self._guid_slot = {}
+    self._guid_last_seen = self._guid_last_seen or {}
+    local now = GetTime()
+    for slot = 1, numslots do
+        local item = items[slot]
+        if item ~= nil and item.GUID ~= nil then
+            self._guid_slot[item.GUID] = slot
+            self._guid_last_seen[item.GUID] = now
+        end
+    end
+
+    if self._display_guids == nil then
+        self._display_guids = {}
+        self._display_set = {}
+        for slot = 1, numslots do
+            local item = items[slot]
+            local guid = (item ~= nil and item.GUID ~= nil) and item.GUID or nil
+            self._display_guids[slot] = guid
+            if guid ~= nil then self._display_set[guid] = true end
+        end
+        return
+    end
+
+    -- 被取走 / 被合并掉的留洞；新出现的按服务端槽位顺序补进前面的洞。
+    -- ⚠️ 服务端整理是「全部取出→再放回」，中途物品会短暂不在容器里：
+    --    给 1.5s 宽限期，否则那一瞬会被当成"取走了"而留洞，放回时补到别的位 → 顺序错位。
+    for i = 1, numslots do
+        local guid = self._display_guids[i]
+        if guid ~= nil and self._guid_slot[guid] == nil
+            and now - (self._guid_last_seen[guid] or 0) > 1.5 then
+            self._display_guids[i] = nil
+            self._display_set[guid] = nil
+        end
+    end
+    local function FillHole(guid)
+        for i = 1, numslots do
+            if self._display_guids[i] == nil then
+                self._display_guids[i] = guid
+                return true
+            end
+        end
+        return false
+    end
+    for slot = 1, numslots do
+        local item = items[slot]
+        if item ~= nil and item.GUID ~= nil and not self._display_set[item.GUID] then
+            if FillHole(item.GUID) then
+                self._display_set[item.GUID] = true
+            end
+        end
+    end
+    -- 容器扩容时新下标天然为 nil（洞），无需补表；也不用 # 取长度（有洞时不可靠）
+end
+
+-- 重建「冻结布局」：按身份序列 → 当前槽位，得到当前筛选下要显示的槽位列表
 -- ⚠️ 「全部」要把 160 个槽位全列出来（空格也要有格子，才能直接往里拖），
 -- 只有真正的筛选才压缩成「仅匹配物品」。
 function HslotVaultList:RebuildViewSlots(items, numslots)
     items = items or (self.container ~= nil and self.container:GetItems()) or {}
     numslots = numslots or (self.container ~= nil and self.container:GetNumSlots()) or 0
+    self:_SyncDisplayOrder(items, numslots)
     self._view_slots = {}
     self._view_set = {}
-    for slot = 1, numslots do
-        local item = items[slot]
-        if self.filter == "ALL" or (item ~= nil and MatchesFilter(item, self.filter)) then
-            self._view_slots[#self._view_slots + 1] = slot
-            self._view_set[slot] = true
+    local used = {}
+    for i = 1, numslots do
+        local guid = self._display_guids[i]
+        local slot = (guid ~= nil) and self._guid_slot[guid] or nil
+        if slot == nil then
+            -- 洞：优先用同序号空槽，被占就找第一个没用过的空槽
+            if items[i] == nil and not used[i] then
+                slot = i
+            else
+                for s = 1, numslots do
+                    if items[s] == nil and not used[s] then slot = s; break end
+                end
+            end
+        end
+        if slot ~= nil then
+            used[slot] = true
+            local item = items[slot]
+            if self.filter == "ALL" or (item ~= nil and MatchesFilter(item, self.filter)) then
+                self._view_slots[#self._view_slots + 1] = slot
+                self._view_set[slot] = true
+            end
         end
     end
 end
