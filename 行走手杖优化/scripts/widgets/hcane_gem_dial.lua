@@ -245,10 +245,25 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     self:_BindNetListeners()
     self:RefreshVisual()
 
-    -- ⭐ 6.2.4：轮盘显隐改 equip/unequip 事件驱动，删 0.5s 状态轮询。
-    --   官方 inventory_classified 在 equips[dirty] 更新后才向 ThePlayer push equip/unequip，
-    --   事件到达时 GetEquippedItem 已是新值；监听在 _BindNetListeners 就绪后一并挂上。
+    -- ⭐ 6.4.1：重进修「轮盘只有贴图、点不动」——根因是构造时 replica.inventory 还没同步完，
+    --   _CheckHasCane 读到空 → _has_cane=false → hit_test 直接 return nil 吞掉所有点击；
+    --   而存档恢复的手杖不会再推 equip 事件（服务端 Equip() 不重放），事件驱动永远等不到。
+    --   修法：启动阶段有限次补查（0.2/0.5/1.0/2.0s），一旦读到手杖就停 —— 非常驻轮询。
+    --   equip/unequip 监听也从 _BindNetListeners 挪到构造末尾直接挂，避免绑定重试期间丢事件。
+    local function OnEquipChanged() self:_CheckHasCane() end
+    local _owner = ThePlayer
+    if _owner ~= nil then
+      self.inst:ListenForEvent("equip", OnEquipChanged, _owner)
+      self.inst:ListenForEvent("unequip", OnEquipChanged, _owner)
+    end
     self:_CheckHasCane()
+    for _, delay in ipairs({ 0.2, 0.5, 1.0, 2.0 }) do
+      self.inst:DoTaskInTime(delay, function()
+        if self.inst ~= nil and self.inst:IsValid() and not self._has_cane then
+          self:_CheckHasCane()
+        end
+      end)
+    end
 
     self.inst:ListenForEvent("onremove", function()
         if active_dial == self then active_dial = nil end
@@ -404,9 +419,8 @@ function GemDial:_BindNetListeners()
     if cls._hcane_multi_active ~= nil then
         self.inst:ListenForEvent("hcaneMultiActiveDirty", function() self:RefreshStateFromNetvar() end, cls)
     end
-    -- ⭐ 6.2.4：装备/卸下手杖时驱动轮盘显隐（替代 0.5s 轮询；事件晚于 netvar 落地）。
-    self.inst:ListenForEvent("equip", function() self:_CheckHasCane() end, owner)
-    self.inst:ListenForEvent("unequip", function() self:_CheckHasCane() end, owner)
+    -- ⭐ 6.4.1：equip/unequip 监听已挪到构造末尾直接挂（等 _BindNetListeners 重试
+    --   会晚于事件到达、漏掉换装），这里只保留状态刷新。
     self:RefreshStateFromNetvar()
 end
 

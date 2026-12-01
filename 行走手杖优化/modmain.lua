@@ -1568,7 +1568,8 @@ AddPrefabPostInit("cane", function(inst)
             end
 
             -- 群攻目标一起被拍飞（掌掴模式下，像熊大拍地那样一片全飞）
-            if PILLOW_KNOCKBACK.enabled then
+            -- ⭐ 6.4.2：击飞也受总开关门禁——关闭后群攻不再拍飞
+            if PILLOW_KNOCKBACK.enabled and inst.all_active then
               DoPillowKnockback(attacker, ent)
             end
             -- 群攻目标也闪一下
@@ -1589,7 +1590,8 @@ AddPrefabPostInit("cane", function(inst)
       -- 5. 掌掴击退（伤害与位面伤害都为 0 时的核心效果，仿 handpillow_steelwool）
       --    注意：这不是"另一种状态"，攻击本身照常完整执行（受击动画/仇恨/伤害结算），
       --    伤害为 0 只是伤害数值是 0，击退是攻击命中后附加的位移
-      if PILLOW_KNOCKBACK.enabled then
+      -- ⭐ 6.4.2：击飞随手杖总开关（all_active）——关闭后完全不击飞（群攻同理）
+      if PILLOW_KNOCKBACK.enabled and inst.all_active then
         DoPillowKnockback(attacker, target)
       end
 
