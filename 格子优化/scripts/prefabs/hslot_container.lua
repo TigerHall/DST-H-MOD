@@ -60,9 +60,10 @@ containers.MAXITEMSLOTS = math.max(containers.MAXITEMSLOTS, HSLOT_VAULT_SLOTS)
 params.hslot_container = {
   widget = {
     slotpos = {},
-    -- 真实容量走 numslots（containers.widgetsetup 优先用它），slotpos 只保留 16 个占位：
-    -- 蓝色月眼的界面已经换成列表（hslot_vault_list），网格 ContainerWidget 会被隐藏，
-    -- 创建 160 个网格槽位纯属浪费，所以这里只留 16 个让它不报错
+    -- ⭐ 5.3 原型：蓝眼改用官方格子 + 滚动（hslot_official_scroll），
+    -- 必须让官方 ContainerWidget 真正建出 160 个 InvSlot —— slotpos 数量决定官方建几个格子。
+    -- （原来只留 16 个占位是因为界面换成 HslotVaultList、官方网格被隐藏；
+    --   现在原型走官方网格，必须给满 160，否则 17~160 槽的物品无格子显示。）
     numslots = HSLOT_VAULT_SLOTS,
     animbank = "ui_boat_ancient_4x4",
     animbuild = "ui_boat_ancient_4x4",
@@ -78,10 +79,10 @@ params.hslot_container = {
   end
 }
 
-for y = 3, 0, -1 do
-  for x = 0, 3 do
-    table.insert(params.hslot_container.widget.slotpos, Vector3(75 * x - 116, 75 * y - 116, 0))
-  end
+-- ⭐ 5.3：160 个占位（官方 ContainerWidget 按 slotpos 数量建 InvSlot）。
+-- 坐标随意（原型会在 hslot_official_scroll 里重排成 10 列 × 16 行），只要数量够。
+for i = 1, HSLOT_VAULT_SLOTS do
+  table.insert(params.hslot_container.widget.slotpos, Vector3(0, 0, 0))
 end
 
 -- ====================================================================

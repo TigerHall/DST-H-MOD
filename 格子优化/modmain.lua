@@ -2557,6 +2557,8 @@ end)
 -- 客户端：调大这两个容器按钮的字体
 if not GLOBAL.TheNet:IsDedicated() then
   local HslotVaultList = require("widgets/hslot_vault_list")
+  -- ⭐ 5.3 原型：蓝眼走「官方格子 + 滚动」（其他三色不变）
+  local HslotOfficialScroll = require("widgets/hslot_official_scroll")
 
   -- 月眼仓库：四个口袋空间共用同一套列表界面，只换底色 / 关闭用的 key。
   --   r,g,b   : 9-slice 底色的 RGB —— 取对应**宝石**的色调
@@ -2822,6 +2824,15 @@ if not GLOBAL.TheNet:IsDedicated() then
       list:Kill()
     end
 
+    -- ⭐ 5.3 原型：蓝眼官方格子滚动面板的清理（和 HslotVaultList 分开）
+    local function KillOfficialScroll(widget)
+      local s = widget._hslot_official_scroll
+      if s == nil then return end
+      widget._hslot_official_scroll = nil
+      if s.OnDestroy ~= nil then s:OnDestroy() end
+      s:Kill()
+    end
+
     -- ⚠️⚠️ 千万不要 self:Hide() 官方 ContainerWidget！
     -- 客户端判断「哪些容器是打开的」用的是
     --   components/inventory_replica.lua:349 GetOpenContainers()
@@ -2867,7 +2878,8 @@ if not GLOBAL.TheNet:IsDedicated() then
 
     -- ===== 4.8.4：红/绿官方口袋格子空间加「右键拖动 + 复位」=====
     -- 只给 shadow_container / rabbitkinghorn_container 装；其他容器完全不受影响。
-    -- 复位：中键整块面板 / 左键点面板空白背景（格子与按钮区照常取物、点按钮）。
+    -- 复位：仅中键整块面板（5.2.1 去掉左键点空白背景复位——取出物品后鼠标下的格子变空白
+    --   会误判成点背景 → 面板乱跑；左键现在完全不干预位置）。
     self._hslotRefreshOfficialScale = function(w)
       local old_local = w:GetPosition()
       local old_world = w:GetWorldPosition()
@@ -2993,8 +3005,8 @@ if not GLOBAL.TheNet:IsDedicated() then
       w:_hslotRemoveOfficialInput()
       w._hslot_mousebtn = TheInput:AddMouseButtonHandler(function(button, down)
         if w._hslot_official_key == nil then return end
-        if button ~= GLOBAL.MOUSEBUTTON_RIGHT and button ~= GLOBAL.MOUSEBUTTON_MIDDLE
-            and button ~= GLOBAL.MOUSEBUTTON_LEFT then
+        -- ⭐ 5.2.1：只认右键拖动 + 中键复位；左键完全放行（取出物品左键不再让面板跑掉）
+        if button ~= GLOBAL.MOUSEBUTTON_RIGHT and button ~= GLOBAL.MOUSEBUTTON_MIDDLE then
           return
         end
         if down then
@@ -3005,9 +3017,6 @@ if not GLOBAL.TheNet:IsDedicated() then
             end
           elseif button == GLOBAL.MOUSEBUTTON_MIDDLE then
             if w:_hslotIsOverOfficialPanel() then w:_hslotResetOfficialPos() end
-          elseif button == GLOBAL.MOUSEBUTTON_LEFT then
-            -- 左键点空白背景复位；格子/按钮区不拦，取物和点按钮照常
-            if w:_hslotIsOverOfficialBackground() then w:_hslotResetOfficialPos() end
           end
         elseif button == GLOBAL.MOUSEBUTTON_RIGHT and w._hslot_draghandler ~= nil then
           w:_hslotEndOfficialDrag()
@@ -3040,6 +3049,18 @@ if not GLOBAL.TheNet:IsDedicated() then
       -- 四色口袋空间：官方网格只有 16~20 个槽位，但容量已经扩到 160，
       -- 这里把官方网格藏起来，换成类制作栏界面（顶部图标筛选 + 下方滚动网格）
       if theme ~= nil then
+        -- ⭐ 5.3 原型：蓝眼走「官方格子 + 滚动」——不隐藏官方内容、不建 HslotVaultList。
+        -- 官方 OnItemGet/OnItemLose 只操作 self.inv[data.slot]（增量、与坐标无关），
+        -- 160 个 InvSlot 由 OfficialScroll 改挂到 scissor 容器并平移滚动，
+        -- 右键/Shift/制作材料/飞入动画全部保持官方原生。
+        if prefab == "hslot_container" then
+          KillHslotList(self)
+          KillOfficialScroll(self)
+          self._hslot_suppress = false  -- 蓝眼原型：官方内容照常显示
+          self._hslot_official_scroll = HslotOfficialScroll(self.owner, self, container)
+          return
+        end
+        KillOfficialScroll(self)
         if VAULT_KEEP_WIDGET_VISIBLE then
           -- 保可见：只藏内容，容器仍算「已打开」（材料识别 / Shift+左键可用）
           self:Show()
@@ -3138,10 +3159,12 @@ if not GLOBAL.TheNet:IsDedicated() then
     end
 
     -- 官方网格的 Refresh 会遍历所有物品去对应 self.inv[k]，槽位超过 16 时 k 会越界崩掉。
-    -- 月眼仓库走列表界面，官方网格没必要刷新，直接跳过
+    -- ⭐ 5.3：蓝眼已有 160 个真实 InvSlot（原型），必须放行官方 Refresh（合并堆叠靠它刷数字）；
+    -- 紫/橙/黄仍走 HslotVaultList，官方网格没用，照旧跳过。
     local old_Refresh = self.Refresh
     self.Refresh = function(self, ...)
-      if self.container ~= nil and VAULT_THEMES[self.container.prefab] ~= nil then
+      if self.container ~= nil and VAULT_THEMES[self.container.prefab] ~= nil
+          and self.container.prefab ~= "hslot_container" then
         return
       end
       return old_Refresh(self, ...)
@@ -3154,6 +3177,8 @@ if not GLOBAL.TheNet:IsDedicated() then
       self._hslot_official_key = nil
       local was_suppressed = self._hslot_suppress
       self._hslot_suppress = false
+      -- ⭐ 5.3 原型：蓝眼的官方格子滚动面板随关闭拆掉（先摘滚轮监听）
+      KillOfficialScroll(self)
       if self._hslot_list ~= nil then
         KillHslotList(self)
       end

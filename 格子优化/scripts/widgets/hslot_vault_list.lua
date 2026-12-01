@@ -93,9 +93,8 @@ local FLASH_SPEED = 1.6
 local DRAG_EXCLUDE_GRID = false
 
 local REFRESH_INTERVAL = 0.12
--- ⭐ 5.1.1：满仓后 ContainerSignature 要遍历全部 160 格读 StackSize netvar，
--- 0.3s 太密（4 个空间全开 = 每秒 2100+ 次 netvar 读取）。合并堆叠的视觉延迟放宽到
--- 1s 完全可接受（那是唯一的轮询兜底场景，其余变化都走 itemget/itemlose 事件）。
+-- ⭐ 5.2.2：数据刷新已改纯事件驱动，这个轮询只用于「藏官方底图内容」的 UI 兜底
+-- （防别的途径 Show 出来），跟数据无关，1s 足够。
 local POLL_INTERVAL = 1.0
 
 -- 面板由 modmain 挂到 hslot_vault_root（controls 下，GetHUDScale 跟随）。
@@ -442,6 +441,15 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
     self.container = container_inst.replica.container
     self.filter = "ALL"
 
+    -- ⭐ 5.2.2：数据层增量镜像 slot → item（真实引用，非数量快照）。
+    -- 动机：container:GetItems() 走 classified netvar，遍历 160 槽 × 每轮 3 次（签名/指纹/刷新）
+    -- × 多面板同开 = 卡顿。改成本地 Lua 表后，刷新只读镜像，netvar 读取降为「事件驱动 1 槽」。
+    -- ⚠️ 存引用不存数量：堆叠合并（stackable:Put）不推 itemget，但官方 ItemTile
+    --    自己监听 item 的 stacksizechange 刷数字（itemtile.lua:239），
+    --    StackOf() 也是现读 replica → 镜像里的引用自动反映新数量，无需我们干预。
+    self._items = {}
+    self._mirror_numslots = 0
+
     -- ⚠️ 不要在这里调 GetModConfigData：widget 模块不是 mod 的 main chunk 环境，
     -- 会抛 "modname must be supplied manually if calling GetModConfigData
     -- from an environment other than the mod's main chunk"（新档直接报错）。
@@ -630,6 +638,11 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
         end
     end)
 
+    -- ⭐ 5.2.2：全量重建镜像（仅 refresh 事件 / 容量变化时；正常存取走增量）
+    self.onrebuildmirror = function()
+        self:_RebuildMirror()
+        self:QueueRefresh()
+    end
     -- 容器变化时刷新（0.12 秒合并一次，160 格频繁存取也不刷屏）
     self.onchanged = function()
         self:QueueRefresh()
@@ -647,22 +660,40 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
         ThePlayer:ListenForEvent("itemlose", self.onplayeritemlose)
     end
 
+    -- ⭐ 5.2.2：增量维护镜像 —— 事件自带 slot，直接改一格，不再全量读 netvar。
     -- 记录自己上传的槽位（仅自己上传时；非堆叠物品时容器会带 data.slot）→ 用于闪烁提示
     self.onitemget = function(_, data)
-        if data ~= nil and data.slot ~= nil and GetTime() <= (self._my_put_until or 0) then
-            self._pending_slot = data.slot
-            self._my_put_until = 0 -- 一次失物只对应一次闪烁，避免连闪
+        if data ~= nil then
+            if data.slot ~= nil then
+                self._items[data.slot] = data.item
+                if GetTime() <= (self._my_put_until or 0) then
+                    self._pending_slot = data.slot
+                    self._my_put_until = 0 -- 一次失物只对应一次闪烁，避免连闪
+                end
+            else
+                -- data.item 有但无 slot（合并堆叠等）：按 GUID 反查镜像，保险起见重建
+                self:_RebuildMirror()
+            end
+        end
+        self:QueueRefresh()
+    end
+    self.onitemlose = function(_, data)
+        if data ~= nil and data.slot ~= nil then
+            self._items[data.slot] = nil
+        else
+            self:_RebuildMirror()
         end
         self:QueueRefresh()
     end
     container_inst:ListenForEvent("itemget", self.onitemget)
-    container_inst:ListenForEvent("itemlose", self.onchanged)
-    container_inst:ListenForEvent("refresh", self.onchanged)
+    container_inst:ListenForEvent("itemlose", self.onitemlose)
+    container_inst:ListenForEvent("refresh", self.onrebuildmirror)
 
     -- 位置：四色各归自己象限（DefaultPos），有记忆偏移时叠上去
     self:ApplyPos()
     self:UpdateFilterButtons()
-    self:RefreshData()
+    self:_RebuildMirror()  -- ⭐ 5.2.2：首次打开全量建镜像（之后靠事件增量）
+    self:RefreshData(true) -- 首次打开必须建布局，绕过数据指纹门禁
     self:StartFlash()
     self:StartUpdating()
 end)
@@ -978,7 +1009,7 @@ function HslotVaultList:SetFilter(id)
     self._view_set = nil
     self._scroll_top_until = GetTime()
     self:UpdateFilterButtons()
-    self:RefreshData()
+    self:RefreshData(true) -- 筛选变了必须重排，绕过数据指纹门禁
 end
 
 -- 整理按钮：先做「本地显示排序」，再照旧发官方 RPC。
@@ -999,7 +1030,7 @@ function HslotVaultList:DoSortButton()
     -- 整理是服务端异步做的，会连续来好几波物品变动事件。
     -- 用时间窗盖住整段过程：期间每次刷新都回顶、也不跟着物品乱跳
     self._scroll_top_until = GetTime() + 1.2
-    self:RefreshData()
+    self:RefreshData(true) -- 本地序列刚重排，数据没变也要刷，绕过门禁
     -- 仍发 RPC：服务端负责合并堆叠 + 彩虹宝石增强（蓝+16/复制、紫修、橙翻倍、黄保鲜）
     SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
 end
@@ -1008,7 +1039,7 @@ end
 -- 只改本地 _display_guids，不动容器槽位 → 其他玩家界面不受影响。
 function HslotVaultList:SortDisplayLocal()
     if self.container == nil then return end
-    local items = self.container:GetItems() or {}
+    local items = self._items or {}
     local numslots = self.container:GetNumSlots() or 0
     self:_SyncDisplayOrder(items, numslots)
     local order = {}
@@ -1032,6 +1063,24 @@ function HslotVaultList:SortDisplayLocal()
     -- 强制下一帧按新序列重建冻结布局
     self._view_slots = nil
     self._view_set = nil
+end
+
+-- ⭐ 5.2.2：全量重建镜像 —— 只在首次打开 / refresh 事件 / 容量变化 / 事件缺 slot 时调用。
+-- 正常存取走 itemget/itemlose 增量写，不读 netvar。
+function HslotVaultList:_RebuildMirror()
+    if self.container == nil then return end
+    local numslots = self.container:GetNumSlots() or 0
+    local real = self.container:GetItems() or {}
+    local mirror = self._items or {}
+    for slot = 1, numslots do
+        mirror[slot] = real[slot]
+    end
+    -- 缩容/换容器时清掉尾部残留（扩容时新槽为 nil，天然是洞）
+    for slot = numslots + 1, #mirror do
+        mirror[slot] = nil
+    end
+    self._items = mirror
+    self._mirror_numslots = numslots
 end
 
 function HslotVaultList:QueueRefresh()
@@ -1069,9 +1118,14 @@ function HslotVaultList:OnUpdate(dt)
     -- ⚠️ 只藏「内容」，绝不藏 widget 本身 —— widget 不可见会让客户端认为容器没打开，
     -- 导致 Shift+左键转移、制作时材料识别全部失效（见 modmain 里的详细注释）。
 
-    -- ⚠️ 合并堆叠时容器不推 itemget（components/container.lua:494/511 直接 return），
-    -- 只改物品自己的 stacksize 网络变量，我们收不到任何事件。
-    -- 所以低频率轮询一个「物品数 + 堆叠总量」签名，变了就刷新一次。
+    -- ⭐ 5.2.2：数据刷新已改纯事件驱动（itemget/itemlose/refresh 增量维护镜像），
+    --    不再轮询签名。合并堆叠虽不推 itemget，但物品引用没变、只是 stacksize 变了：
+    --    官方 ItemTile 自带 stacksizechange 监听刷数字（itemtile.lua:239），
+    --    我们的镜像存引用、StackOf() 现读 netvar → 数字自动对，无需刷新。
+    --    下面这段轮询【只做藏内容兜底】，跟数据刷新无关，不能删：
+    --    别的途径（refresh / 暂停恢复 / 第三方 MOD 调 Show）让官方底图重显时要再藏回去。
+    --    ⚠️ 只藏「内容」，绝不藏 widget 本身 —— widget 不可见会让客户端认为容器没打开，
+    --    导致 Shift+左键转移、制作材料识别全部失效。
     self._poll = (self._poll or 0) + dt
     if self._poll >= POLL_INTERVAL then
         self._poll = 0
@@ -1091,31 +1145,43 @@ function HslotVaultList:OnUpdate(dt)
                 w:Hide()
             end
         end
-        local sig = self:ContainerSignature()
-        if sig ~= self._sig then
-            self._sig = sig
-            self:QueueRefresh()
+    end
+end
+
+-- ⭐ 5.2.1：完整数据指纹（槽位号 + GUID + 堆叠），读本地镜像。
+-- 世界单例容器 + 多空间同开时，重复的 itemget / 无效广播会触发一堆 QueueRefresh，
+-- 每次都全量 SetItemsData(160 格) = 明显卡顿。数据指纹没变就跳过全量重建。
+-- 物品换位/增减/堆叠变化 → 指纹变 → 照常刷；耐久/新鲜度由官方 ItemTile 自己监听 dirty，不靠这里。
+function HslotVaultList:ContainerFingerprint()
+    local items = self._items
+    local numslots = self.container ~= nil and self.container:GetNumSlots() or 0
+    if items == nil or numslots <= 0 then return "nil" end
+    local parts = {}
+    for slot = 1, numslots do
+        local item = items[slot]
+        if item ~= nil and item.GUID ~= nil then
+            parts[#parts + 1] = tostring(item.GUID) .. "_" .. tostring(StackOf(item))
+        else
+            parts[#parts + 1] = "0"
         end
     end
+    return table.concat(parts, ",")
 end
 
-function HslotVaultList:ContainerSignature()
-    local items = self.container ~= nil and self.container:GetItems() or nil
-    if items == nil then
-        return 0
-    end
-    local n, s = 0, 0
-    for _, item in pairs(items) do
-        n = n + 1
-        s = s + StackOf(item)
-    end
-    return n * 100003 + s
-end
-
-function HslotVaultList:RefreshData()
+function HslotVaultList:RefreshData(force)
     if self.container == nil or self.container_inst == nil or not self.container_inst:IsValid() then
         return
     end
+
+    -- ⭐ 5.2.1：数据指纹门禁 —— 指纹没变且非强制时直接跳过全量重建。
+    -- 世界单例容器 + 多空间同开时 itemget/轮询会反复触发，原样每次都跑 160 格 FillGrid。
+    -- 打开/整理/切筛选/自身上传走 force=true 绕过（那些要重建布局或闪格）。
+    local fp = self:ContainerFingerprint()
+    if not force and fp == self._last_fp then
+        self._pending_slot = nil -- 数据没变，别把闪烁标记留到下次真刷新时误闪
+        return
+    end
+    self._last_fp = fp
 
     local numslots = self.container:GetNumSlots() or 0
     if numslots <= 0 then
@@ -1124,7 +1190,7 @@ function HslotVaultList:RefreshData()
         if self._retry <= 5 then
             self.inst:DoTaskInTime(0.2, function()
                 if self.inst:IsValid() then
-                    self:RefreshData()
+                    self:RefreshData(true) -- 数据刚同步到位，绕过门禁
                 end
             end)
         end
@@ -1132,7 +1198,11 @@ function HslotVaultList:RefreshData()
     end
     self._retry = nil
 
-    local items = self.container:GetItems() or {}
+    -- ⭐ 5.2.2：容器扩容后镜像要补新槽（正常槽位由事件增量维护，这里只兜容量变化）
+    if numslots ~= self._mirror_numslots then
+        self:_RebuildMirror()
+    end
+    local items = self._items or {}
     local data = {}
     local used = 0
     local shown = 0
@@ -1254,22 +1324,38 @@ function HslotVaultList:_SyncDisplayOrder(items, numslots)
             self._display_set[guid] = nil
         end
     end
-    -- ⭐ 5.1.1：FillHole 原写法每个新物品都从 1 扫到 numslots 找洞 = O(n²)，
-    -- 满仓整理那波（全部物品短暂离槽再放回）会跑 160×160 次。改成一次收集所有洞，
-    -- 之后 O(1) 弹出，整体 O(n)。
+    -- ⭐ 5.2.1：新物品补洞修正 —— 优先补到它【真实槽位对应的显示位】（放入哪就显示哪）。
+    -- 旧写法 table.remove(holes) 从洞列表【尾部】取：多个洞时（取走过好几个物品），
+    -- 用户把东西放进第10格空位、服务端也存进 slot10，界面却显示到最后一个洞 → "跑最后面"。
+    -- 服务端入槽本来就是对的（用户说得对：只是显示问题），这里只改客户端映射。
+    -- 同时保留 5.1.1 的 O(n) 洞列表（一次收集，不重复扫描）。
     local holes = nil
+    local function get_holes()
+        if holes == nil then
+            holes = {}
+            for i = 1, numslots do
+                if self._display_guids[i] == nil then
+                    holes[#holes + 1] = i
+                end
+            end
+        end
+        return holes
+    end
     for slot = 1, numslots do
         local item = items[slot]
         if item ~= nil and item.GUID ~= nil and not self._display_set[item.GUID] then
-            if holes == nil then
-                holes = {}
-                for i = 1, numslots do
-                    if self._display_guids[i] == nil then
-                        holes[#holes + 1] = i
-                    end
+            local hole = nil
+            if self._display_guids[slot] == nil then
+                -- 真实槽位本身就是洞 → 直接补到原位（所见即所得）
+                hole = slot
+                local hs = get_holes()
+                for k, h in ipairs(hs) do
+                    if h == slot then table.remove(hs, k); break end
                 end
+            else
+                -- 该显示位被冻结布局里别的物品占着 → 退而取最前面的洞（不再取尾部）
+                hole = table.remove(get_holes(), 1)
             end
-            local hole = table.remove(holes)
             if hole ~= nil then
                 self._display_guids[hole] = item.GUID
                 self._display_set[item.GUID] = true
@@ -1283,7 +1369,7 @@ end
 -- ⚠️ 「全部」要把 160 个槽位全列出来（空格也要有格子，才能直接往里拖），
 -- 只有真正的筛选才压缩成「仅匹配物品」。
 function HslotVaultList:RebuildViewSlots(items, numslots)
-    items = items or (self.container ~= nil and self.container:GetItems()) or {}
+    items = items or self._items or {}
     numslots = numslots or (self.container ~= nil and self.container:GetNumSlots()) or 0
     self:_SyncDisplayOrder(items, numslots)
     self._view_slots = {}
@@ -1423,9 +1509,10 @@ function HslotVaultList:OnDestroy()
     end
     if self.container_inst ~= nil and self.container_inst:IsValid() then
         self.container_inst:RemoveEventCallback("itemget", self.onitemget)
-        self.container_inst:RemoveEventCallback("itemlose", self.onchanged)
-        self.container_inst:RemoveEventCallback("refresh", self.onchanged)
+        self.container_inst:RemoveEventCallback("itemlose", self.onitemlose)
+        self.container_inst:RemoveEventCallback("refresh", self.onrebuildmirror)
     end
+    self._items = nil
 end
 
 return HslotVaultList
