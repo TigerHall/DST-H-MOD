@@ -360,6 +360,48 @@ local SAVE_KEY = "hslot_vault_pos4" -- pos4：象限偏移按用户手动拖的�
 local saved_pos = {}                -- [container_key] = Vector3 偏移（相对默认位置）
 local saved_pos_loaded = {}
 
+-- ====================================================================
+-- ⭐ 5.4.2 蓝眼排序模式（照抄「简易存储 3383078008」terminalwidget.lua:38 SORTMODE）
+-- 单按钮切换「按物品 id(prefab) 字母序」/「按堆叠数量降序」，跨打开记忆。
+-- 排序只作用于本地显示顺序，data[i].slot 仍是真实槽位 → 拖放/右键全走官方。
+-- ====================================================================
+local SORT_ALPHA = 1  -- 字母序（prefab 名，即物品 id）
+local SORT_QTY = 2    -- 数量降序（stackable.stacksize）
+local SORT_SAVE_KEY = "hslot_vault_sortmode"
+local cached_sortmode = nil
+local sortmode_loaded = false
+
+local function LoadSortMode()
+    if sortmode_loaded then
+        return cached_sortmode or SORT_ALPHA
+    end
+    sortmode_loaded = true
+    cached_sortmode = SORT_ALPHA
+    TheSim:GetPersistentString(SORT_SAVE_KEY, function(ok, data)
+        if not ok or data == nil or data == "" then return end
+        local n = tonumber(data)
+        if n == SORT_ALPHA or n == SORT_QTY then
+            cached_sortmode = n
+            -- 面板已经开着的话，把按钮文字和显示顺序一起更新
+            for _, list in pairs(active_lists) do
+                if list.container_key == "hslot" and list.scrolllist ~= nil then
+                    list.sortmode = n
+                    if list.sort_button ~= nil then
+                        list.sort_button:SetText(list:_SortModeText())
+                    end
+                    list:RefreshData(true)
+                end
+            end
+        end
+    end)
+    return cached_sortmode
+end
+
+local function SaveSortMode(mode)
+    cached_sortmode = mode
+    TheSim:SetPersistentString(SORT_SAVE_KEY, tostring(mode), false)
+end
+
 local function PosKeyOf(key)
     return key or "hslot"
 end
@@ -538,6 +580,30 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
         self.filter_roots[def.id] = w
         self.filter_icons[def.id] = icon
         self.filter_glows[def.id] = glow
+    end
+
+    -- ⭐ 5.4.2：蓝眼用「简存式排序按钮」替代 5 个分类筛选图标。
+    -- 隐藏筛选行 + 分隔线（info 统计保留：used/N 与排序无关）。
+    -- UpdateFilterButtons 只做 Select/SetScale 不 Show，隐藏不会被刷回来。
+    if self.container_key == "hslot" then
+        self.line:Hide()
+        for _, root in pairs(self.filter_roots) do
+            root:Hide()
+        end
+        self.sortmode = LoadSortMode()
+        self.sort_button = self:AddChild(ImageButton(
+            "images/global_redux.xml",
+            "button_carny_long_normal.tex",
+            "button_carny_long_hover.tex",
+            "button_carny_long_disabled.tex",
+            "button_carny_long_down.tex"
+        ))
+        self.sort_button.scale_on_focus = false
+        self.sort_button:ForceImageSize(150, 38)
+        self.sort_button:SetText(self:_SortModeText())
+        self.sort_button:SetTextSize(26)
+        self.sort_button:SetPosition(0, FILTER_Y)
+        self.sort_button:SetOnClick(function() self:ToggleSortMode() end)
     end
 
     -- ⭐ 网格专用缩放层（照搬简存 terminalwidget.lua:813-815）：
@@ -1012,6 +1078,21 @@ function HslotVaultList:SetFilter(id)
     self:RefreshData(true) -- 筛选变了必须重排，绕过数据指纹门禁
 end
 
+-- ⭐ 5.4.2：简存式排序按钮文字（和 terminalwidget.lua:92-102 同款）
+function HslotVaultList:_SortModeText()
+    return "排序: " .. ((self.sortmode == SORT_QTY) and "数量" or "字母")
+end
+
+function HslotVaultList:ToggleSortMode()
+    self.sortmode = (self.sortmode == SORT_QTY) and SORT_ALPHA or SORT_QTY
+    SaveSortMode(self.sortmode)
+    if self.sort_button ~= nil then
+        self.sort_button:SetText(self:_SortModeText())
+    end
+    self._scroll_top_until = GetTime() -- 切排序回顶
+    self:RefreshData(true)             -- 排序变了必须重排，绕过数据指纹门禁
+end
+
 -- 整理按钮：先做「本地显示排序」，再照旧发官方 RPC。
 -- ⭐ 4.8.4：显示顺序按物品身份(GUID)冻结，不按槽位号。服务端整理只是搬槽位，
 --    别的玩家的 _display_guids 没变 → 看到的顺序不变；自己点整理才改自己的序列。
@@ -1025,8 +1106,12 @@ function HslotVaultList:DoSortButton()
     if rep == nil or rep:IsBusy() then
         return
     end
-    -- 只重排「自己这一份」的显示身份序列，服务端槽位一个都不动
-    self:SortDisplayLocal()
+    -- ⭐ 5.3.7：蓝眼直连模式没有 _display_guids，显示位就是真实槽位；
+    -- 服务端整理后事件会增量改 _items，这里只管发 RPC + 回顶，不做本地映射排序。
+    if self.container_key ~= "hslot" then
+        -- 只重排「自己这一份」的显示身份序列，服务端槽位一个都不动
+        self:SortDisplayLocal()
+    end
     -- 整理是服务端异步做的，会连续来好几波物品变动事件。
     -- 用时间窗盖住整段过程：期间每次刷新都回顶、也不跟着物品乱跳
     self._scroll_top_until = GetTime() + 1.2
@@ -1222,41 +1307,88 @@ function HslotVaultList:RefreshData(force)
         end
     end
 
-    -- ⭐ 4.8.4：每次都按「身份序列 → 当前槽位」重算映射。
-    -- 服务端整理 / 别的玩家取物会把物品搬到别的槽位，不重算的话我这边同一批物品
-    -- 就跟着换位了。_display_guids 本身只在自己点整理时才变，
-    -- 取走物品原位留洞 → 保留原来的「冻结布局」手感（后面的物品不会缩上来）。
-    self:RebuildViewSlots(items, numslots)
-
-    for i = 1, #self._view_slots do
-        local slot = self._view_slots[i]
-        local item = items[slot]
-        if item ~= nil and MatchesFilter(item, self.filter) then
-            data[#data + 1] = { slot = slot, item = item }
-        else
-            -- 被拿走 / 不再匹配：格子留着，空着（和箱子一致）
+    -- ⭐⭐ 5.4.2 蓝眼排序：本地按 prefab（物品 id）字母 / 堆叠数量排序，**不走 _display_guids**。
+    -- 只改本地显示顺序：data[i].slot 仍是真实槽位 → 拖放/右键/Shift/制作材料全走官方。
+    -- 末尾补齐空格 widget：排序后仍有空槽可拖入（简存压缩显示会丢掉这个能力）。
+    local is_direct = (self.container_key == "hslot")
+    if is_direct then
+        local entries = {}
+        local empty_slots = {}
+        for slot = 1, numslots do
+            local item = items[slot]
+            if item ~= nil then
+                local stack = item.components.stackable
+                entries[#entries + 1] = {
+                    slot = slot,
+                    item = item,
+                    prefab = item.prefab or "",
+                    qty = (stack ~= nil and stack.stacksize) or 1,
+                    guid = item.GUID or 0,
+                }
+            else
+                empty_slots[#empty_slots + 1] = slot
+            end
+        end
+        local mode = self.sortmode or SORT_ALPHA
+        table.sort(entries, function(a, b)
+            local result = nil
+            if mode == SORT_QTY then
+                -- 数量降序 → 数量相同按 prefab → 再按 GUID（简存 SortGridData 同款判据）
+                if a.qty ~= b.qty then result = a.qty > b.qty end
+                if result == nil and a.prefab ~= b.prefab then result = a.prefab < b.prefab end
+            else
+                -- 字母序：prefab → 数量降序 → GUID
+                if a.prefab ~= b.prefab then result = a.prefab < b.prefab end
+                if result == nil and a.qty ~= b.qty then result = a.qty > b.qty end
+            end
+            if result == nil then result = a.guid < b.guid end
+            return result
+        end)
+        for _, e in ipairs(entries) do
+            data[#data + 1] = { slot = e.slot, item = e.item }
+        end
+        for _, slot in ipairs(empty_slots) do
             data[#data + 1] = { slot = slot, item = nil }
         end
-    end
-
-    -- 新放进来的匹配物品：追加到末尾（冻结布局不回头填洞）
-    for slot = 1, numslots do
-        local item = items[slot]
-        if item ~= nil and not self._view_set[slot] and MatchesFilter(item, self.filter) then
-            self._view_slots[#self._view_slots + 1] = slot
-            self._view_set[slot] = true
-            data[#data + 1] = { slot = slot, item = item }
-        end
-    end
-
-    -- 底部左侧信息：n/N 固定；筛选时后面追加「宝箱图标 + 命中数」，并标红
-    -- 右上角：宝箱图标固定在前；全部 = 白字「已用/总数」，筛选后 = 红字「命中/总数」
-    if self.filter == "ALL" then
         self.info:SetString(string.format("%s %d/%d", ICON_CHEST, used, numslots))
         self.info:SetColour(1, 1, 1, 1)
     else
-        self.info:SetString(string.format("%s %d/%d", ICON_CHEST, shown, numslots))
-        self.info:SetColour(1, 0.32, 0.26, 1)
+        -- ⭐ 4.8.4：每次都按「身份序列 → 当前槽位」重算映射。
+        -- 服务端整理 / 别的玩家取物会把物品搬到别的槽位，不重算的话我这边同一批物品
+        -- 就跟着换位了。_display_guids 本身只在自己点整理时才变，
+        -- 取走物品原位留洞 → 保留原来的「冻结布局」手感（后面的物品不会缩上来）。
+        self:RebuildViewSlots(items, numslots)
+
+        for i = 1, #self._view_slots do
+            local slot = self._view_slots[i]
+            local item = items[slot]
+            if item ~= nil and MatchesFilter(item, self.filter) then
+                data[#data + 1] = { slot = slot, item = item }
+            else
+                -- 被拿走 / 不再匹配：格子留着，空着（和箱子一致）
+                data[#data + 1] = { slot = slot, item = nil }
+            end
+        end
+
+        -- 新放进来的匹配物品：追加到末尾（冻结布局不回头填洞）
+        for slot = 1, numslots do
+            local item = items[slot]
+            if item ~= nil and not self._view_set[slot] and MatchesFilter(item, self.filter) then
+                self._view_slots[#self._view_slots + 1] = slot
+                self._view_set[slot] = true
+                data[#data + 1] = { slot = slot, item = item }
+            end
+        end
+
+        -- 底部左侧信息：n/N 固定；筛选时后面追加「宝箱图标 + 命中数」，并标红
+        -- 右上角：宝箱图标固定在前；全部 = 白字「已用/总数」，筛选后 = 红字「命中/总数」
+        if self.filter == "ALL" then
+            self.info:SetString(string.format("%s %d/%d", ICON_CHEST, used, numslots))
+            self.info:SetColour(1, 1, 1, 1)
+        else
+            self.info:SetString(string.format("%s %d/%d", ICON_CHEST, shown, numslots))
+            self.info:SetColour(1, 0.32, 0.26, 1)
+        end
     end
 
     self.scrolllist:SetItemsData(data)
