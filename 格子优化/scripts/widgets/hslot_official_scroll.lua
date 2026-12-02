@@ -84,14 +84,18 @@ local HslotOfficialScroll = Class(Widget, function(self, owner, container_widget
     end)
 
     -- 滚轮滚动（只在鼠标位于面板内时吞事件）
-    self._wheel_up = TheInput:AddControlHandler(GLOBAL.CONTROL_SCROLLBACK, function()
+    -- ⚠️ strict 模式下 require 加载的 widget 文件里没有 GLOBAL 这个 upvalue
+    -- （GLOBAL 只存在于 modmain 的 env），滚轮常量直接用游戏全局名。
+    self._wheel_up = TheInput:AddControlHandler(CONTROL_SCROLLBACK, function()
         if self:_IsMouseOver() then self:_Scroll(1) end
     end)
-    self._wheel_down = TheInput:AddControlHandler(GLOBAL.CONTROL_SCROLLFWD, function()
+    self._wheel_down = TheInput:AddControlHandler(CONTROL_SCROLLFWD, function()
         if self:_IsMouseOver() then self:_Scroll(-1) end
     end)
 
-    self:StartUpdating()
+    -- ⚠️ 不要 StartUpdating()：FrontEnd 每帧会调 k:OnUpdate(dt)，
+    -- 本面板纯事件驱动（滚轮 handler 直接 SetPosition），没有 OnUpdate → 崩
+    -- scripts/frontend.lua:894 attempt to call method 'OnUpdate' (a nil value)。
 end)
 
 function HslotOfficialScroll:_RelayoutSlots()

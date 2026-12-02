@@ -775,7 +775,7 @@ local function SetupEyeboneAutoCollect(inst)
   end)
 end
 
--- 每6秒修复容器内物品：耐久/燃料/护甲/新鲜度恢复至100%（跳过 ≤1% 将毁的物品，使用 0.9999 避免浮点精度将 100% 误判）
+-- 每6秒修复容器内物品：耐久/燃料/护甲/新鲜度恢复至100%（跳过 ≤0.01% 将毁的物品，使用 0.9999 避免浮点精度将 100% 误判）
 local function RepairContainerItems(inst)
   if not inst or not inst:IsValid() then return end
   local container = inst.components.container
@@ -784,22 +784,22 @@ local function RepairContainerItems(inst)
     local item = container:GetItemInSlot(i)
     if item and item:IsValid() then
       local repaired = false
-      -- 耐久/燃料/护甲：跳过 ≤1%（接近损坏）和 ≈100%（已满）的物品
+      -- 耐久/燃料/护甲：跳过 ≤0.01%（接近损坏）和 ≈100%（已满）的物品
       if item.components.finiteuses then
         local pct = item.components.finiteuses:GetPercent()
-        if pct > 0.01 and pct < 0.9999 then
+        if pct > 0.0001 and pct < 0.9999 then
           item.components.finiteuses:SetPercent(1.0)
           repaired = true
         end
       elseif item.components.fueled then
         local pct = item.components.fueled:GetPercent()
-        if pct > 0.01 and pct < 0.9999 then
+        if pct > 0.0001 and pct < 0.9999 then
           item.components.fueled:SetPercent(1.0)
           repaired = true
         end
       elseif item.components.armor then
         local pct = item.components.armor:GetPercent()
-        if pct > 0.01 and pct < 0.9999 then
+        if pct > 0.0001 and pct < 0.9999 then
           item.components.armor:SetPercent(1.0)
           repaired = true
         end
@@ -807,7 +807,7 @@ local function RepairContainerItems(inst)
       -- 食物新鲜度恢复至100%（和反鲜机制互补，即时拉满）
       if item.components.perishable then
         local pct = item.components.perishable:GetPercent()
-        if pct > 0.01 and pct < 0.9999 then
+        if pct > 0.0001 and pct < 0.9999 then
           item.components.perishable:SetPercent(1.0)
           repaired = true
         end
@@ -2557,8 +2557,8 @@ end)
 -- 客户端：调大这两个容器按钮的字体
 if not GLOBAL.TheNet:IsDedicated() then
   local HslotVaultList = require("widgets/hslot_vault_list")
-  -- ⭐ 5.3 原型：蓝眼走「官方格子 + 滚动」（其他三色不变）
-  local HslotOfficialScroll = require("widgets/hslot_official_scroll")
+  -- ⭐ 5.3.4：OfficialScroll 原型已弃用（scissor 不裁剪 / hover 不回缩），
+  -- 蓝眼回到 HslotVaultList，不再 require 该模块。
 
   -- 月眼仓库：四个口袋空间共用同一套列表界面，只换底色 / 关闭用的 key。
   --   r,g,b   : 9-slice 底色的 RGB —— 取对应**宝石**的色调
@@ -3049,17 +3049,9 @@ if not GLOBAL.TheNet:IsDedicated() then
       -- 四色口袋空间：官方网格只有 16~20 个槽位，但容量已经扩到 160，
       -- 这里把官方网格藏起来，换成类制作栏界面（顶部图标筛选 + 下方滚动网格）
       if theme ~= nil then
-        -- ⭐ 5.3 原型：蓝眼走「官方格子 + 滚动」——不隐藏官方内容、不建 HslotVaultList。
-        -- 官方 OnItemGet/OnItemLose 只操作 self.inv[data.slot]（增量、与坐标无关），
-        -- 160 个 InvSlot 由 OfficialScroll 改挂到 scissor 容器并平移滚动，
-        -- 右键/Shift/制作材料/飞入动画全部保持官方原生。
-        if prefab == "hslot_container" then
-          KillHslotList(self)
-          KillOfficialScroll(self)
-          self._hslot_suppress = false  -- 蓝眼原型：官方内容照常显示
-          self._hslot_official_scroll = HslotOfficialScroll(self.owner, self, container)
-          return
-        end
+        -- ⭐ 5.3.4：蓝眼回退到 HslotVaultList（旧面板 + 官方 ScrollingGrid 滚动条）。
+        -- 5.3 原型 OfficialScroll 的 scissor 没裁剪、hover 放大不回缩、滚动整块平移，
+        -- 观感异常，已弃用；保留 KillOfficialScroll 兼容旧存档里残留的实例。
         KillOfficialScroll(self)
         if VAULT_KEEP_WIDGET_VISIBLE then
           -- 保可见：只藏内容，容器仍算「已打开」（材料识别 / Shift+左键可用）
@@ -3159,12 +3151,10 @@ if not GLOBAL.TheNet:IsDedicated() then
     end
 
     -- 官方网格的 Refresh 会遍历所有物品去对应 self.inv[k]，槽位超过 16 时 k 会越界崩掉。
-    -- ⭐ 5.3：蓝眼已有 160 个真实 InvSlot（原型），必须放行官方 Refresh（合并堆叠靠它刷数字）；
-    -- 紫/橙/黄仍走 HslotVaultList，官方网格没用，照旧跳过。
+    -- ⭐ 5.3.4：四色（含蓝眼）都用 HslotVaultList，官方网格隐藏不用，一律跳过 Refresh。
     local old_Refresh = self.Refresh
     self.Refresh = function(self, ...)
-      if self.container ~= nil and VAULT_THEMES[self.container.prefab] ~= nil
-          and self.container.prefab ~= "hslot_container" then
+      if self.container ~= nil and VAULT_THEMES[self.container.prefab] ~= nil then
         return
       end
       return old_Refresh(self, ...)
