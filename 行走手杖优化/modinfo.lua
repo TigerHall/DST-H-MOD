@@ -49,7 +49,7 @@ end
 
 --  基础信息
 name = L and "H-Cane Enhancement" or "H-手杖强化"
-version = "6.5"
+version = "6.6"
 description =
     L and
     ("V" .. version .. "\n" .. [[
@@ -61,6 +61,7 @@ description =
 󰀌 Axe/pick/shovel/hammer/net/mine, right-click toggle
 󰀇 Auto-harvest + auto-farm
 󰀒 Six-gem dial: fire/ice/green/purple/orange/yellow
+󰀒 Gem+: fastpick/lightning/sandspike/temp
 󰀂 15-slot scan: dupe / all-tech / stealth, etc.
 󰀥 Free tusk & cane craft, extra tusk drop
 󰀖 Lightning/rain proof, constant temperature
@@ -76,6 +77,7 @@ All abilities cost hunger 󰀎
 󰀌 斧镐铲锤/捕网挖矿，右键开关
 󰀇 自动采摘+自动耕地
 󰀒 六色宝石轮盘：火冰绿紫橙黄
+󰀒 宝石强化：快采/引雷/沙刺/恒温
 󰀂 15格扫描：复制/全科技/隐身等
 󰀥 海象牙/手杖免费合成、额外掉落
 󰀖 防雷防雨恒温

@@ -686,6 +686,91 @@ local function HcaneCreateLight(staff, target, pos)
 end
 
 -- ============================================================
+-- 橙宝石「沙刺」——照抄官方蚁狮 SGantlion_angry.lua 的 SpawnSpikes：
+-- 目标脚下优先 tall→med→short，同点有刺/陷阱则换位；群攻目标同样处理。
+-- 6.5.2 起无冷却：每次命中（主目标 + AOE 目标）都召唤，官方避让判定防止叠刺。
+-- ============================================================
+local HCANE_SPIKE_SIZES = {
+  { name = "tall",  radius = 0.6 },
+  { name = "med",   radius = 0.4 },
+  { name = "short", radius = 0.2 },
+}
+local function HcaneCanSpawnSpikeAt(pos, radius)
+  for _, v in ipairs(TheSim:FindEntities(pos.x, 0, pos.z, radius + 1.5,
+      nil, { "antlion_sinkhole" }, { "groundspike", "antlion_sinkhole_blocker" })) do
+    if v.Physics == nil then return false end
+    local spacing = radius + v:GetPhysicsRadius(0)
+    if v:GetDistanceSqToPoint(pos) < spacing * spacing then return false end
+  end
+  return true
+end
+
+local function HcaneSpawnSandspikeAt(pos)
+  for _, spike in ipairs(HCANE_SPIKE_SIZES) do
+    if HcaneCanSpawnSpikeAt(pos, spike.radius) then
+      SpawnPrefab("sandspike_" .. spike.name).Transform:SetPosition(pos:Get())
+      return
+    end
+  end
+end
+
+local function HcaneOrangeSandspikeOnAttack(inst, target)
+  if not GEM_ENABLED or inst._hcane_active_gem ~= "orange" then return end
+  if target == nil or not target:IsValid() then return end
+  -- 6.5.2：每次命中都召唤，无冷却；官方 CanSpawnSpikeAt 会避让同点已有突刺
+  HcaneSpawnSandspikeAt(target:GetPosition())
+end
+
+-- ============================================================
+-- 绿宝石「缠绕」——照抄官方 weed_ivy 的 ivy_snare 生成（weed_defs.lua:198-255）：
+-- 目标周围铺 6 根（大型 12 根），0.25s 后一次伤害 + "snared" 事件触发 startle 定身。
+-- 6.5.4：每个目标独立生成，像沙刺一样不维护列表。官方 ivy_snare 自带
+-- validate_task（目标死亡/离开自动 KillOff，persists=false），无需手动清场。
+-- ============================================================
+local function HcaneGreenIvySnareOnAttack(inst, attacker, target)
+  if not GEM_ENABLED or inst._hcane_active_gem ~= "green" then return end
+  if target == nil or not target:IsValid() then return end
+  local health = target.components.health
+  if health == nil or health:IsDead() then return end
+
+  local x, _, z = target.Transform:GetWorldPosition()
+  local islarge = target:HasTag("largecreature")
+  local radius = target:GetPhysicsRadius(0) + (islarge and 1.4 or 0.4)
+  local num = islarge and 12 or 6
+  local dtheta = TWOPI / num
+  local map = TheWorld.Map
+  local spawned_count = 0
+  local delaytoggle = 0
+
+  for theta = math.random() * dtheta, TWOPI, dtheta do
+    local sx = x + radius * math.cos(theta)
+    local sz = z + radius * math.sin(theta)
+    if map:IsPassableAtPoint(sx, 0, sz, false, true)
+        and not map:IsPointNearHole(GLOBAL.Vector3(sx, 0, sz)) then
+      local snare = SpawnPrefab("ivy_snare")
+      if snare ~= nil then
+        snare.Transform:SetPosition(sx, 0, sz)
+        local delay = delaytoggle == 0 and 0 or 0.2 + delaytoggle * math.random() * 0.2
+        delaytoggle = delaytoggle == 1 and -1 or 1
+        snare.owner = inst
+        snare.target = target
+        snare.target_max_dist = radius + 1.0
+        snare:RestartSnare(delay)
+        spawned_count = spawned_count + 1
+      end
+    end
+  end
+  if spawned_count == 0 then return end
+
+  inst:DoTaskInTime(0.25, function()
+    if not target:IsValid() or target.components.health == nil
+        or target.components.health:IsDead() or target.components.combat == nil then return end
+    target.components.combat:GetAttacked(inst, TUNING.WEED_IVY_SNARE_DAMAGE)
+    target:PushEvent("snared", { attacker = inst, announce = "ANNOUNCE_SNARED_IVY" })
+  end)
+end
+
+-- ============================================================
 -- 橙宝石「闪烁」——直接复用 DoGemStateTask 橙法杖分支挂的官方 blinkstaff 原生组件。
 -- 橙法杖状态（active_gem=="orange"）时 AddComponent("blinkstaff") 并设好 SetFX，
 -- 右键地面走官方 BLINK action，零重复实现。
@@ -857,20 +942,28 @@ SyncCaneSpellAvailability = function(inst)
   end
 end
 
--- 六色能力总入口：刷新 spellcaster + 红蓝弹道。
--- ⭐ 红/蓝：给 weapon 挂官方弹道（fire_projectile / ice_projectile），
---    普攻变成发射弹道，命中走 combat:DoAttack → weapon.onattack → 现有全部效果
---    （伤害 + 点燃/冰冻 + 击退 + 位面伤害），完全复用现有 onattack 钩子，零重复。
---    弹道的 OnHit 官方自带 fire_fail_fx / shatter 特效；熄灭由 onattack 里的 Extinguish 完成。
---    切到其它颜色 / 取消激活 → 清掉 projectile 恢复近战。
+-- 六色能力总入口：刷新 spellcaster + 六色弹道。
+-- ⭐ 普攻统一变成发射弹道，命中走 combat:DoAttack → weapon.onattack → 现有全部效果
+--    （伤害 + 点燃/冰冻/沙刺/藤蔓 + 击退 + 位面伤害），完全复用现有 onattack 钩子，零重复。
+--    取消激活 → 清掉 projectile 恢复近战。
 -- 绿/黄/紫：右键 spellcaster；橙：原生 blinkstaff（见下）。
+-- 六色弹道：红/蓝用官方（自带点燃/熄灭命中特效），其余四色用 hcane_gem_projectile
+-- 同款动画+ physics，只 SetMultColour 换色。全部复用现有 onattack，不复制效果代码。
+local HCANE_GEM_PROJECTILES = {
+  red    = "fire_projectile",
+  blue   = "ice_projectile",
+  green  = "hcane_green_projectile",
+  purple = "hcane_purple_projectile",
+  orange = "hcane_orange_projectile",
+  yellow = "hcane_yellow_projectile",
+}
+
 ApplyGemAbility = function(inst)
   if not GEM_ENABLED then return end
   local gem = inst._hcane_active_gem
 
-  -- 红/蓝弹道：只改 weapon.projectile 字段，命中复用现有 onattack，不复制任何效果代码
   if inst.components.weapon ~= nil then
-    local proj = (gem == "red" and "fire_projectile") or (gem == "blue" and "ice_projectile") or nil
+    local proj = HCANE_GEM_PROJECTILES[gem]
     if inst.components.weapon.projectile ~= proj then
       inst.components.weapon:SetProjectile(proj)
     end
@@ -1214,11 +1307,50 @@ local function RunWithPocketRedirect(doer, fn)
   end
 end
 
+-- ============================================================
+-- 自动工作：直接拆开勋章 MOD 的「包果」medal_gift_fruit
+-- 参考能力勋章 1909182187 的 UNWRAPGIFTFRUIT（medal_actions.lua:487）：
+-- 掉落物必须走果实自己的 GetGift（内部 PickGift + 宿命），不能自己写权重表。
+-- 自动工作每次最多拆 8 个，避免一堆包果同帧刷屏；产物优先进口袋/背包。
+-- ============================================================
+local function HcaneAutoOpenGiftFruits(inst, doer, x, y, z, radius)
+  local fruits = TheSim:FindEntities(x, y, z, radius, { "_inventoryitem" },
+    { "INLIMBO", "FX", "NOCLICK", "burnt", "dead" }, { "_inventoryitem" })
+  local opened = 0
+  for _, fruit in ipairs(fruits) do
+    if opened >= 8 then break end
+    if fruit:IsValid() and fruit.prefab == "medal_gift_fruit"
+        and fruit.components.inventoryitem ~= nil
+        and not fruit.components.inventoryitem:IsHeld()
+        and fruit.GetGift ~= nil then
+      local container = fruit.components.inventoryitem:GetContainer()
+      local spawn_at = (container ~= nil and container.inst) or fruit
+      local px, py, pz = spawn_at.Transform:GetWorldPosition()
+      local gift_name = fruit:GetGift(doer)
+      local gift = gift_name ~= nil and SpawnPrefab(gift_name) or nil
+      if gift ~= nil then
+        gift.Transform:SetPosition(px, py, pz)
+        if gift.components.inventoryitem ~= nil then
+          gift.components.inventoryitem:OnDropped(true, .5)
+          GiveItemToPlayer(doer, gift, gift:GetPosition())
+        end
+      end
+      if fruit.components.stackable ~= nil then
+        fruit.components.stackable:Get(1):Remove()
+      else
+        fruit:Remove()
+      end
+      opened = opened + 1
+    end
+  end
+end
+
 -- 实体/特效引用
 PrefabFiles                      = {
   "hehu_light",
   "cane_hh_fx",
   "cane_shadow_fx",
+  "hcane_gem_projectile",
 }
 
 -- 注册动画资源（放在 modmain.lua 开头）
@@ -1229,6 +1361,8 @@ Assets                           = {
   Asset("ATLAS", "images/inventoryimages/xin.xml"),
   Asset("IMAGE", "images/inventoryimages/heh.tex"),
   Asset("ATLAS", "images/inventoryimages/heh.xml"),
+  -- 六色宝石弹道复用官方 staff_projectile 动画，只换 MultColour
+  Asset("ANIM", "anim/staff_projectile.zip"),
   -- Asset("SHADER", "shaders/myshader.ksh")
 }
 
@@ -1567,6 +1701,11 @@ AddPrefabPostInit("cane", function(inst)
               end
             end
 
+            -- 橙法杖：群攻目标脚下同样冒沙刺（无冷却，每次命中即召唤）
+            HcaneOrangeSandspikeOnAttack(inst, ent)
+            -- 绿法杖：群攻目标周围同样召唤 ivy_snare（每个目标独立，官方自管生命周期）
+            HcaneGreenIvySnareOnAttack(inst, attacker, ent)
+
             -- 群攻目标一起被拍飞（掌掴模式下，像熊大拍地那样一片全飞）
             -- ⭐ 6.4.2：击飞也受总开关门禁——关闭后群攻不再拍飞
             if PILLOW_KNOCKBACK.enabled and inst.all_active then
@@ -1586,6 +1725,10 @@ AddPrefabPostInit("cane", function(inst)
       HcaneIceFreezeOnAttack(inst, attacker, target)
       -- 紫法杖：仿 book_brimstone 在目标周围召唤闪电（内部判 active_gem + 1.5s 冷却）
       HcanePurpleLightningOnAttack(inst, attacker, target)
+      -- 橙法杖：目标脚下冒沙刺（官方蚁狮同款 sandspike_tall/med/short）
+      HcaneOrangeSandspikeOnAttack(inst, target)
+      -- 绿法杖：目标周围召唤官方 ivy_snare 缠绕定身
+      HcaneGreenIvySnareOnAttack(inst, attacker, target)
 
       -- 5. 掌掴击退（伤害与位面伤害都为 0 时的核心效果，仿 handpillow_steelwool）
       --    注意：这不是"另一种状态"，攻击本身照常完整执行（受击动画/仇恨/伤害结算），
@@ -1776,6 +1919,8 @@ AddPrefabPostInit("cane", function(inst)
           -- SpawnPrefab("sand_puff").Transform:SetPosition(ent.Transform:GetWorldPosition())
         end
       end
+      -- 勋章包果：自动工作范围内直接拆包果，产物走口袋/背包
+      HcaneAutoOpenGiftFruits(inst, doer, x, y, z, WORK_RADIUS)
     end)
   end
   -- 自动采摘状态更新函数
@@ -2231,6 +2376,258 @@ AddPrefabPostInit("cane", function(inst)
   }
 
   -- ============================================================
+  -- 六色宝石「玩家被动状态」：全部挂玩家，切色/卸装必须成对清理。
+  -- 参照勋章 MOD 1909182187：
+  --   绿=harvest_certificate 快采 + 官方睡眠免疫、黄=merm+valkyrie（潮湿不掉san + 减伤）、
+  --   紫=medal_goathat（避雷针引雷 + 雷击回血 + voltgoatjelly 同款电攻）、
+  --   红=防过热 + fireimmune + 火伤归零、蓝=防过冷 + 冻结抗性拉满。
+  -- ============================================================
+  local HCANE_ELECTRIC_DEBUFF = "hcane_electricattack"
+  local HCANE_SLEEP_DEBUFF    = "hcane_sleepimmunity"
+  local HCANE_ABSORB_SOURCE   = "hcane_yellow_gem"
+  local HCANE_FIRE_SOURCE     = "hcane_red_gem"
+
+  -- 雷击 / 燃烧 / 冰冻共用回血幅度：1~160（6.5.2 起统一）
+  local HCANE_AFFLICTION_HEAL_MAX = 160
+  local function HcaneAfflictionHeal(doer, cause)
+    if doer == nil or not doer:IsValid() then return end
+    local health = doer.components.health
+    if health == nil or health:IsDead() then return end
+    health:DoDelta(math.random(1, HCANE_AFFLICTION_HEAL_MAX), false, cause)
+  end
+
+  local function HcaneOnLightningStrike(doer)
+    HcaneAfflictionHeal(doer, "hcane_goathat")
+    if doer == nil or not doer:IsValid() then return end
+    local fx = SpawnPrefab("electricchargedfx")
+    if fx ~= nil then fx:SetTarget(doer) end
+  end
+
+  local function HcaneSetTempClamp(doer, no_overheat, no_cold)
+    local temp = doer ~= nil and doer.components.temperature or nil
+    if temp == nil then return end
+    if not no_overheat and not no_cold then
+      if doer._hcane_temp_orig ~= nil then
+        temp.overheattemp = doer._hcane_temp_orig.overheattemp
+        temp.mintemp      = doer._hcane_temp_orig.mintemp
+        doer._hcane_temp_orig = nil
+      end
+      return
+    end
+    if doer._hcane_temp_orig == nil then
+      doer._hcane_temp_orig = {
+        overheattemp = temp.overheattemp,
+        mintemp      = temp.mintemp,
+      }
+    end
+    -- 阈值外移比每帧 SetTemperature 更稳：不触发 startoverheating/startfreezing，
+    -- 也不会和「自动温控→36度」任务互相拉扯。
+    temp.overheattemp = no_overheat and (TUNING.MAX_ENTITY_TEMP + 10)
+        or doer._hcane_temp_orig.overheattemp
+    temp.mintemp      = no_cold and 1 or doer._hcane_temp_orig.mintemp
+  end
+
+  local function ClearGemPassives(inst)
+    local doer = inst._hcane_passive_owner
+    if doer == nil then return end
+    inst._hcane_passive_owner = nil
+    if not doer:IsValid() then return end
+
+    if doer._hcane_lightningrod then
+      doer:RemoveTag("lightningrod")
+      doer._hcane_lightningrod = nil
+    end
+    if doer._hcane_lightning_fn ~= nil then
+      doer:RemoveEventCallback("lightningstrike", doer._hcane_lightning_fn)
+      doer._hcane_lightning_fn = nil
+    end
+    if doer._hcane_electric then
+      if doer.components.debuffable ~= nil then
+        doer.components.debuffable:RemoveDebuff(HCANE_ELECTRIC_DEBUFF)
+      end
+      doer._hcane_electric = nil
+    end
+    if doer._hcane_sleepimmune then
+      if doer.components.debuffable ~= nil then
+        doer.components.debuffable:RemoveDebuff(HCANE_SLEEP_DEBUFF)
+      end
+      doer._hcane_sleepimmune = nil
+    end
+    if doer._hcane_fastpicker then
+      doer:RemoveTag("medal_fastpicker")
+      doer._hcane_fastpicker = nil
+    end
+    if doer._hcane_quickpickmedal then
+      doer.quickpickmedal = nil
+      doer._hcane_quickpickmedal = nil
+    end
+    if doer._hcane_wet_sanity then
+      if doer.components.sanity ~= nil then doer.components.sanity.no_moisture_penalty = nil end
+      doer._hcane_wet_sanity = nil
+    end
+    if doer._hcane_absorb then
+      if doer.components.health ~= nil then
+        doer.components.health.externalabsorbmodifiers:RemoveModifier(HCANE_ABSORB_SOURCE)
+      end
+      doer._hcane_absorb = nil
+    end
+    if doer._hcane_fireimmune then
+      doer:RemoveTag("fireimmune")
+      doer._hcane_fireimmune = nil
+    end
+    if doer._hcane_firedamage then
+      if doer.components.health ~= nil then
+        doer.components.health.externalfiredamagemultipliers:RemoveModifier(HCANE_FIRE_SOURCE)
+      end
+      doer._hcane_firedamage = nil
+    end
+    if doer._hcane_freeze_resist_orig ~= nil then
+      if doer.components.freezable ~= nil then
+        doer.components.freezable:SetResistance(doer._hcane_freeze_resist_orig)
+      end
+      doer._hcane_freeze_resist_orig = nil
+    end
+    HcaneSetTempClamp(doer, false, false)
+  end
+
+  local function UpdateGemPassives(inst, doer, gem)
+    if inst._hcane_passive_owner ~= doer then
+      ClearGemPassives(inst)
+      inst._hcane_passive_owner = doer
+    end
+
+    -- 紫：避雷针同款引雷等级（官方 weather.lua 只找 lightningrod 标签）
+    local want_goat = gem == "purple"
+    if want_goat then
+      if not doer:HasTag("lightningrod") then
+        doer:AddTag("lightningrod")
+        doer._hcane_lightningrod = true
+      end
+      if doer._hcane_lightning_fn == nil then
+        doer._hcane_lightning_fn = function() HcaneOnLightningStrike(doer) end
+        doer:ListenForEvent("lightningstrike", doer._hcane_lightning_fn)
+      end
+      if doer.components.debuffable ~= nil and not doer._hcane_electric then
+        doer.components.debuffable:AddDebuff(HCANE_ELECTRIC_DEBUFF, "buff_electricattack")
+        doer._hcane_electric = true
+      end
+    elseif doer._hcane_lightningrod or doer._hcane_lightning_fn ~= nil or doer._hcane_electric then
+      if doer._hcane_lightningrod then
+        doer:RemoveTag("lightningrod")
+        doer._hcane_lightningrod = nil
+      end
+      if doer._hcane_lightning_fn ~= nil then
+        doer:RemoveEventCallback("lightningstrike", doer._hcane_lightning_fn)
+        doer._hcane_lightning_fn = nil
+      end
+      if doer._hcane_electric then
+        if doer.components.debuffable ~= nil then
+          doer.components.debuffable:RemoveDebuff(HCANE_ELECTRIC_DEBUFF)
+        end
+        doer._hcane_electric = nil
+      end
+    end
+
+    -- 绿：勋章 harvest_certificate 快采 + 官方 buff_sleepimmunity 免疫催眠
+    local want_fast = gem == "green"
+    if want_fast then
+      if doer.components.debuffable ~= nil and not doer._hcane_sleepimmune then
+        doer.components.debuffable:AddDebuff(HCANE_SLEEP_DEBUFF, "buff_sleepimmunity")
+        doer._hcane_sleepimmune = true
+      end
+      if not doer:HasTag("medal_fastpicker") then
+        doer:AddTag("medal_fastpicker")
+        doer._hcane_fastpicker = true
+      end
+      if doer.quickpickmedal ~= true then
+        doer.quickpickmedal = true
+        doer._hcane_quickpickmedal = true
+      end
+    else
+      if doer._hcane_sleepimmune then
+        if doer.components.debuffable ~= nil then
+          doer.components.debuffable:RemoveDebuff(HCANE_SLEEP_DEBUFF)
+        end
+        doer._hcane_sleepimmune = nil
+      end
+      if doer._hcane_fastpicker then
+        doer:RemoveTag("medal_fastpicker")
+        doer._hcane_fastpicker = nil
+      end
+      if doer._hcane_quickpickmedal then
+        doer.quickpickmedal = nil
+        doer._hcane_quickpickmedal = nil
+      end
+    end
+
+    -- 黄：merm_certificate 潮湿不掉san + valkyrie_certificate 减伤
+    local want_mer = gem == "yellow"
+    if want_mer then
+      if doer.components.sanity ~= nil and not doer._hcane_wet_sanity then
+        doer.components.sanity.no_moisture_penalty = true
+        doer._hcane_wet_sanity = true
+      end
+      if doer.components.health ~= nil and not doer._hcane_absorb then
+        local absorb = TUNING.WATHGRITHR_ABSORPTION
+            * ((doer.components.health.absorb or 0) > 0 and 0.5 or 1)
+        doer.components.health.externalabsorbmodifiers:SetModifier(HCANE_ABSORB_SOURCE, absorb)
+        doer._hcane_absorb = true
+      end
+    else
+      if doer._hcane_wet_sanity then
+        if doer.components.sanity ~= nil then doer.components.sanity.no_moisture_penalty = nil end
+        doer._hcane_wet_sanity = nil
+      end
+      if doer._hcane_absorb then
+        if doer.components.health ~= nil then
+          doer.components.health.externalabsorbmodifiers:RemoveModifier(HCANE_ABSORB_SOURCE)
+        end
+        doer._hcane_absorb = nil
+      end
+    end
+
+    -- 红：不过热 + 官方 fireimmune 标签 + 火焰伤害归零
+    local want_red = gem == "red"
+    if want_red then
+      if not doer:HasTag("fireimmune") then
+        doer:AddTag("fireimmune")
+        doer._hcane_fireimmune = true
+      end
+      if doer.components.health ~= nil and not doer._hcane_firedamage then
+        doer.components.health.externalfiredamagemultipliers:SetModifier(HCANE_FIRE_SOURCE, 0)
+        doer._hcane_firedamage = true
+      end
+    else
+      if doer._hcane_fireimmune then
+        doer:RemoveTag("fireimmune")
+        doer._hcane_fireimmune = nil
+      end
+      if doer._hcane_firedamage then
+        if doer.components.health ~= nil then
+          doer.components.health.externalfiredamagemultipliers:RemoveModifier(HCANE_FIRE_SOURCE)
+        end
+        doer._hcane_firedamage = nil
+      end
+    end
+
+    -- 蓝：不过冷 + 冻结抗性拉满（官方 Freezable:ResolveResistance）
+    local want_blue = gem == "blue"
+    if want_blue then
+      if doer.components.freezable ~= nil and doer._hcane_freeze_resist_orig == nil then
+        doer._hcane_freeze_resist_orig = doer.components.freezable.resistance
+        doer.components.freezable:SetResistance(math.huge)
+      end
+    elseif doer._hcane_freeze_resist_orig ~= nil then
+      if doer.components.freezable ~= nil then
+        doer.components.freezable:SetResistance(doer._hcane_freeze_resist_orig)
+      end
+      doer._hcane_freeze_resist_orig = nil
+    end
+
+    HcaneSetTempClamp(doer, want_red, want_blue)
+  end
+
+  -- ============================================================
   -- 六色法杖能力：独立定时任务（与扫描15格 DoAutotask 完全解耦）
   -- 触发条件：装备手杖 + GEM_ENABLED，不再依赖 enable_slot / auto_work_range
   -- 效果全部由 inst._hcane_active_gem（轮盘当前激活色）驱动，实物不触发
@@ -2244,6 +2641,8 @@ AddPrefabPostInit("cane", function(inst)
     if not doer or not doer:HasTag("player") then return end
     local owner = inst.components.inventoryitem:GetGrandOwner()
     local x, y, z = doer.Transform:GetWorldPosition()
+    -- 玩家身上的被动状态（快采/引雷/电攻/防潮/减伤/恒温），切色时增量增删
+    UpdateGemPassives(inst, doer, inst._hcane_active_gem)
     -- 橙法杖拾取半径：即使关掉"自动工作范围"，法杖能力仍独立生效
     local GEM_PICKUP_RADIUS = config.auto_work_range > 0 and config.auto_work_range or 6.6
 
@@ -2352,6 +2751,8 @@ AddPrefabPostInit("cane", function(inst)
     if inst._hcane_active_gem == "red" then
       inst._has_redgem = true
       if doer.components.burnable and doer.components.burnable:IsBurning() then
+        -- 6.5.2：燃烧中回血 1~160（与雷击同款），再灭火
+        HcaneAfflictionHeal(doer, "hcane_red_gem")
         doer.components.burnable:Extinguish()
         if doer.components.inventory then
           doer.components.inventory:GiveItem(SpawnPrefab("ash"), nil, doer:GetPosition())
@@ -2382,6 +2783,8 @@ AddPrefabPostInit("cane", function(inst)
     if inst._hcane_active_gem == "blue" then
       inst._has_bluegem = true
       if doer.components.freezable and doer.components.freezable:IsFrozen() then
+        -- 6.5.2：冰冻中回血 1~160（与雷击同款），再解冻
+        HcaneAfflictionHeal(doer, "hcane_blue_gem")
         doer.components.freezable:Unfreeze()
         if doer.components.inventory then
           doer.components.inventory:GiveItem(SpawnPrefab("ice"), nil, doer:GetPosition())
@@ -3240,6 +3643,8 @@ AddPrefabPostInit("cane", function(inst)
           gem_state_task:Cancel()
           gem_state_task = nil
         end
+        -- 宝石玩家被动（快采/引雷/电攻/防潮/减伤/恒温）随卸装清理
+        ClearGemPassives(inst)
         if inst._yellow_light ~= nil and inst._yellow_light:IsValid() then
           inst._yellow_light:Remove()
         end
@@ -3340,6 +3745,7 @@ AddPrefabPostInit("cane", function(inst)
     if gem_state_task then
       gem_state_task:Cancel()
     end
+    ClearGemPassives(inst)
     -- 呼吸染色清理
     StopCaneBreathTint()
     -- 光效清理
