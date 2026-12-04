@@ -2557,8 +2557,11 @@ end)
 -- 客户端：调大这两个容器按钮的字体
 if not GLOBAL.TheNet:IsDedicated() then
   local HslotVaultList = require("widgets/hslot_vault_list")
-  -- ⭐ 5.3.4：OfficialScroll 原型已弃用（scissor 不裁剪 / hover 不回缩），
-  -- 蓝眼回到 HslotVaultList，不再 require 该模块。
+  local Image = GLOBAL.require("widgets/image")
+  -- ⭐ 5.5.8：蓝眼走官方原生 160 格，铺一层纯蓝底板（外延边距供右键拖动）。
+  -- ⭐ 5.5.6：蓝眼官方 160 格外框方案彻底弃用（拖动反复失效 + GetSize 数字坑），
+  -- 回退到 HslotVaultList 古董船面板（排序按钮 + 右键拖动 + 中键复位）。
+  -- OfficialScroll / OfficialFrame 两个原型模块都不再 require。
 
   -- 月眼仓库：四个口袋空间共用同一套列表界面，只换底色 / 关闭用的 key。
   --   r,g,b   : 9-slice 底色的 RGB —— 取对应**宝石**的色调
@@ -2566,8 +2569,12 @@ if not GLOBAL.TheNet:IsDedicated() then
   --   key     : TheWorld:GetPocketDimensionContainer 的世界 key
   -- 位置不再需要参数：面板默认就是屏幕正中，之后拖动的位置按容器分开记忆。
   -- 已删除任何"右移让位"（面板自身 260 + 官方容器层 300）——会挤到别的格子 UI。
+  -- ⭐ 5.5.7 性能测试版：蓝眼临时移出换皮表 → 走官方 ContainerWidget 原生 160 格。
+  -- 目的：对照测试「官方原生格子 vs HslotVaultList 虚拟滚动」的客机打开卡顿。
+  -- ⚠️ 纯测试版：不加外框/拖动/排序（避开 5.5.x 命中判定崩），只在 Open/Refresh 埋计时日志。
+  -- 紫/橙/黄仍走 HslotVaultList（滚动）作对照组。
+  -- ⚠️ 蓝眼的 fridge tag / 无限堆叠 / 宝石按钮回调在 POCKET_MAP 循环里，和 theme 无关，照常生效。
   local VAULT_THEMES = {
-    hslot_container = { r = 0.28, g = 0.52, b = 0.95, key = "hslot" },       -- 蓝宝石
     purple_fish_box = { r = 0.68, g = 0.34, b = 0.92, key = "purple_fish" }, -- 紫宝石
     orange_fish_box = { r = 1.00, g = 0.58, b = 0.16, key = "orange_fish" }, -- 橙宝石
     yellow_fish_box = { r = 1.00, g = 0.86, b = 0.18, key = "yellow_fish" }, -- 黄宝石
@@ -2581,6 +2588,13 @@ if not GLOBAL.TheNet:IsDedicated() then
   --       ② 制作时不会把容器里的材料算进去（能存能取，但做东西用不上）
   --   true = 保持 widget 可见、只藏内容（底图/按钮/槽位），上面两条功能恢复。
   local VAULT_KEEP_WIDGET_VISIBLE = true
+
+  -- ⭐ 5.5.8 --DIAG：记录轮盘点击 → 服务端处理 → 客户端 Open 的端到端延迟（含网络）。
+  -- 只在点轮盘时打点，其他方式打开容器没有基准，日志里会标 n/a。
+  local PERF_TOGGLE_T = {}
+  local function PerfNowMs()
+    return GetTimeRealSeconds() * 1000
+  end
 
   -- 快捷键 H：开关切斯特月眼轮盘 UI 的显示（整个图标 Show/Hide，不改变张嘴状态）
   -- 与 chester_dial 配置组合：都关则不创建 UI；dial 关 + H 开则创建但初始隐藏，H 可唤出。
@@ -2665,6 +2679,8 @@ if not GLOBAL.TheNet:IsDedicated() then
     AddClassPostConstruct("widgets/controls", function(self)
       self.hslot_chester_dial = self.bottomright_root:AddChild(ChesterDial(
         function(key)
+          -- ⭐ 5.5.8 --DIAG：轮盘点击打点，量化客机网络往返 + 服务端处理
+          PERF_TOGGLE_T[key] = PerfNowMs()
           -- 复用现有通用 RPC：服务端 TogglePocketDimensionChest(player, key)
           SendModRPCToServer(MOD_RPC["hslot_pocket"]["toggle"], key)
         end,
@@ -2779,8 +2795,24 @@ if not GLOBAL.TheNet:IsDedicated() then
   local OFFICIAL_POS_KEYS = {
     shadow_container         = "hslot_official_pos_red",
     rabbitkinghorn_container = "hslot_official_pos_green",
+    -- ⭐ 5.5.8：蓝眼官方 160 格也走这套拖动/复位；默认位置 (0,0)，偏移单独存盘。
+    hslot_container          = "hslot_official_pos_blue",
   }
   local OFFICIAL_DEFAULT_Y = 220
+  local OFFICIAL_DEFAULT_Y_BY_KEY = {
+    hslot_official_pos_blue = 0, -- 蓝眼默认屏幕正中，红/绿仍是官方的 (0,220)
+  }
+
+  -- ⭐ 5.5.8：蓝眼官方格子底板（纯蓝 + 外延边距）。
+  -- 格子 10×16、间距 75、格子半宽约 37.5 → 核心区 x±375 / y±600（局部坐标）。
+  -- 底板比核心区每边再外扩 90 → 930×1380；缩 0.6 后约 558×828，1080p 可完整显示。
+  -- 官方格子 hover 会放大（约 1.2 倍），核心区再放宽 10 防误判。
+  local BLUE_BG_W, BLUE_BG_H = 930, 1380
+  local BLUE_CORE_X, BLUE_CORE_Y = 385, 610
+  local BLUE_HALF_X, BLUE_HALF_Y = BLUE_BG_W / 2, BLUE_BG_H / 2
+  local function OfficialDefaultY(key)
+    return OFFICIAL_DEFAULT_Y_BY_KEY[key] or OFFICIAL_DEFAULT_Y
+  end
   local OFFICIAL_OFFSET_CACHE = {}
   local function LoadOfficialOffset(key)
     if OFFICIAL_OFFSET_CACHE[key] ~= nil then return OFFICIAL_OFFSET_CACHE[key] end
@@ -2895,11 +2927,15 @@ if not GLOBAL.TheNet:IsDedicated() then
     end
 
     self._hslotIsOverOfficialPanel = function(w)
-      if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
       local m = TheInput:GetScreenPosition()
+      if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
       local wp = w:GetWorldPosition()
       local s = w._hslot_ws
       local lx, ly = (m.x - wp.x) * s.x, (m.y - wp.y) * s.y
+      if w._hslot_official_key == "hslot_official_pos_blue" then
+        -- 5.5.8：底板整块（含外延边距）都算面板命中
+        return math.abs(lx) <= BLUE_HALF_X and math.abs(ly) <= BLUE_HALF_Y
+      end
       -- 官方 3x4 格中心 ±75/±112.5（widget 局部），按钮在 (0,-190)
       return math.abs(lx) <= 130 and ly <= 150 and ly >= -220
     end
@@ -2907,6 +2943,18 @@ if not GLOBAL.TheNet:IsDedicated() then
     self._hslotIsOverOfficialBackground = function(w)
       if not w:_hslotIsOverOfficialPanel() then return false end
       local m = TheInput:GetScreenPosition()
+      if w._hslot_official_key == "hslot_official_pos_blue" then
+        -- 蓝眼：只认「底板外延边距」这块空白，格子区（含 hover 放大余量）不抢，
+        -- 这样右键看物品 / Shift 转移全部保持原生，只有边沿空白处能拖。
+        if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
+        local wp = w:GetWorldPosition()
+        local s = w._hslot_ws
+        local lx, ly = (m.x - wp.x) * s.x, (m.y - wp.y) * s.y
+        if math.abs(lx) <= BLUE_CORE_X and math.abs(ly) <= BLUE_CORE_Y then
+          return false
+        end
+        return true
+      end
       for _, slot in pairs(w.inv or {}) do
         if slot ~= nil and slot.HitTest ~= nil and slot:HitTest(m.x, m.y) ~= nil then
           return false
@@ -2919,17 +2967,28 @@ if not GLOBAL.TheNet:IsDedicated() then
       return true
     end
 
+    -- ⭐ 5.5.8：蓝眼官方 160 格底下铺纯蓝 Image。必须在格子之下、bganim/bgimage 之上，
+    -- 用 MoveToBack 后 AddChild 顺序：先建底板再让官方 Open 建格子 → 格子自然在上。
+    -- 这里在 ctor 阶段就建好底板，Open 时只 Show/Hide，避免反复开关反复建。
+    self._hslot_blue_bg = self:AddChild(Image("images/ui.xml", "white.tex"))
+    self._hslot_blue_bg:SetTint(0.10, 0.35, 0.85, 0.60) -- 蓝宝石色，半透明但足够看清拖动边
+    self._hslot_blue_bg:SetSize(BLUE_BG_W, BLUE_BG_H)
+    self._hslot_blue_bg:SetPosition(0, 0)
+    self._hslot_blue_bg:MoveToBack() -- 沉到官方 bganim/bgimage 之下
+    self._hslot_blue_bg:Hide()
+
     self._hslotApplyOfficialPos = function(w)
       local key = w._hslot_official_key
       if key == nil then return end
+      local def_y = OfficialDefaultY(key)
       local off = LoadOfficialOffset(key) or Vector3(0, 0, 0)
       w._hslot_official_offset = off
-      w:SetPosition(off.x, OFFICIAL_DEFAULT_Y + off.y, 0)
+      w:SetPosition(off.x, def_y + off.y, 0)
       -- 出屏兜底：直接回屏幕正中（不回默认位置，避免某些分辨率下照样看不到）
       local wp = w:GetWorldPosition()
       local sw, sh = TheSim:GetScreenSize()
       if wp.x < -20 or wp.x > sw + 20 or wp.y < -20 or wp.y > sh + 20 then
-        w._hslot_official_offset = Vector3(0, -OFFICIAL_DEFAULT_Y, 0)
+        w._hslot_official_offset = Vector3(0, -def_y, 0)
         w:SetPosition(0, 0, 0)
         SaveOfficialOffset(key, w._hslot_official_offset)
       end
@@ -2938,14 +2997,17 @@ if not GLOBAL.TheNet:IsDedicated() then
     self._hslotResetOfficialPos = function(w)
       local key = w._hslot_official_key
       if key == nil then return end
+      local def_y = OfficialDefaultY(key)
       w._hslot_official_offset = Vector3(0, 0, 0)
-      w:SetPosition(0, OFFICIAL_DEFAULT_Y, 0)
+      w:SetPosition(0, def_y, 0)
       SaveOfficialOffset(key, w._hslot_official_offset)
     end
 
     self._hslotStartOfficialDrag = function(w)
       if w._hslot_draghandler ~= nil then return end
-      if OFFICIAL_DRAG.widget ~= nil and OFFICIAL_DRAG.widget ~= w then return end
+      -- ⭐ 5.5.4：去掉跨 widget 的全局互斥。多面板同开时若红眼 widget 残留在
+      -- OFFICIAL_DRAG.widget（拖到一半切面板 / 暂停恢复），蓝眼就永远拖不动。
+      -- 每个 widget 有自己的 draghandler + move handler，各自更新自己，互不干扰。
       OFFICIAL_DRAG.widget = w
       if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
       -- 起始快照法：全程不读实时 GetWorldPosition，避免自反馈抖动
@@ -2977,14 +3039,15 @@ if not GLOBAL.TheNet:IsDedicated() then
       w._hslot_p_start = nil
       local key = w._hslot_official_key
       if key == nil then return end
+      local def_y = OfficialDefaultY(key)
       local wp = w:GetWorldPosition()
       local sw, sh = TheSim:GetScreenSize()
       if wp.x < -20 or wp.x > sw + 20 or wp.y < -20 or wp.y > sh + 20 then
-        w._hslot_official_offset = Vector3(0, -OFFICIAL_DEFAULT_Y, 0)
+        w._hslot_official_offset = Vector3(0, -def_y, 0)
         w:SetPosition(0, 0, 0)
       else
         local p = w:GetPosition()
-        w._hslot_official_offset = Vector3(p.x, p.y - OFFICIAL_DEFAULT_Y, 0)
+        w._hslot_official_offset = Vector3(p.x, p.y - def_y, 0)
       end
       SaveOfficialOffset(key, w._hslot_official_offset)
     end
@@ -3016,7 +3079,10 @@ if not GLOBAL.TheNet:IsDedicated() then
               w:_hslotStartOfficialDrag()
             end
           elseif button == GLOBAL.MOUSEBUTTON_MIDDLE then
-            if w:_hslotIsOverOfficialPanel() then w:_hslotResetOfficialPos() end
+            -- ⭐ 5.5.5：照搬最初版本的修复 —— 中键复位不需要命中判定：
+            -- 面板开着时 anywhere 按中键都回中心。之前和右键共用 IsOverPanel 门禁，
+            -- 命中判定一偏中键就跟着失效（用户实测"不能复原"）。
+            w:_hslotResetOfficialPos()
           end
         elseif button == GLOBAL.MOUSEBUTTON_RIGHT and w._hslot_draghandler ~= nil then
           w:_hslotEndOfficialDrag()
@@ -3026,6 +3092,9 @@ if not GLOBAL.TheNet:IsDedicated() then
 
     local old_Open = self.Open
     self.Open = function(self, container, doer)
+      -- ⭐ 5.5.8 --DIAG：性能对照计时（GetTimeReal 真实毫秒，GetTime 是 tick 粒度测不出）。
+      -- 蓝眼=官方原生 160 格，紫/橙/黄=HslotVaultList 滚动。
+      local perf_t0 = PerfNowMs()
       local theme = (container ~= nil) and VAULT_THEMES[container.prefab] or nil
       if theme == nil and self._hslot_suppress then
         -- 切回普通容器：把之前藏起来的内容恢复
@@ -3036,6 +3105,30 @@ if not GLOBAL.TheNet:IsDedicated() then
       self._hslot_keep_visible = VAULT_KEEP_WIDGET_VISIBLE
       old_Open(self, container, doer)
       local prefab = container and container.prefab
+      if prefab == "hslot_container" then
+        -- 原生格子：old_Open 已建好 160 个 InvSlot，测这段构建耗时
+        print(string.format("[hslot][perf] native-open prefab=%s oldOpen=%.2fms",
+          tostring(prefab), PerfNowMs() - perf_t0))
+        -- ⭐ 5.5.9：官方 4x4 背景拉高到和纯蓝底板一样大（930×1380）。
+        -- ModDragZoomUI 默认右键拖动/中键复位，且只把 bganim/bgimage 注册为命中目标：
+        --   workshop/2885137047/modmain.lua:177 acttargets = {self.bganim, self.bgimage}
+        -- 它还会代理 ContainerWidget:SetPosition → 我们自己的拖动/复位写位置会被拦掉，
+        -- 所以蓝眼**不再调用** ApplyOfficialPos / InstallOfficialInput，统一交给通用拖动 mod。
+        -- 但 _hslot_official_key 仍要设：playerhud 的 ESC 关闭要靠它识别。
+        if self.bganim ~= nil then
+          self.bganim:SetScale(BLUE_BG_W / 330, BLUE_BG_H / 330, 1)
+        end
+        if self._hslot_blue_bg ~= nil then
+          self._hslot_blue_bg:Show()
+          self._hslot_blue_bg:MoveToBack()
+        end
+        self._hslot_official_key = OFFICIAL_POS_KEYS[prefab]
+        -- 端到端：轮盘点击 → RPC → 服务端 → 客户端 Open（含网络延迟）
+        local t_click = PERF_TOGGLE_T.hslot
+        PERF_TOGGLE_T.hslot = nil
+        print(string.format("[hslot][perf] blue-click-to-open=%s",
+          (t_click ~= nil) and string.format("%.2fms", PerfNowMs() - t_click) or "n/a"))
+      end
       if (prefab == "rabbitkinghorn_container" or prefab == "shadow_container") and self.button then
         self.button:SetTextSize(36)
       end
@@ -3065,6 +3158,9 @@ if not GLOBAL.TheNet:IsDedicated() then
         local list = HslotVaultList(self.owner, container, theme)
         list.container_widget = self
         self._hslot_list = list
+        -- ⭐ 5.5.8 --DIAG：滚动面板构造（含 RefreshData/SetItemsData）耗时，对照原生格子。
+        print(string.format("[hslot][perf] scroll-open prefab=%s ctor=%.2fms",
+          tostring(prefab), PerfNowMs() - perf_t0))
         -- 挂到官方容器层，尺寸自适应 + 层级都跟官方容器一致。
         -- ⚠️ 兜底绝不能回退到 self：官方 widget 已被隐藏，挂在它下面会一起隐身
         local vault_root = nil
@@ -3157,7 +3253,14 @@ if not GLOBAL.TheNet:IsDedicated() then
       if self.container ~= nil and VAULT_THEMES[self.container.prefab] ~= nil then
         return
       end
-      return old_Refresh(self, ...)
+      -- ⭐ 5.5.8 --DIAG：官方原生格子 Refresh（全量遍历 160 槽）耗时。
+      local is_blue = self.container ~= nil and self.container.prefab == "hslot_container"
+      local t0 = is_blue and PerfNowMs() or nil
+      local result = old_Refresh(self, ...)
+      if t0 ~= nil then
+        print(string.format("[hslot][perf] native-refresh %.2fms", PerfNowMs() - t0))
+      end
+      return result
     end
 
     local old_Close = self.Close
@@ -3165,6 +3268,8 @@ if not GLOBAL.TheNet:IsDedicated() then
       -- ⭐ 4.8.4：红/绿官方格子的拖动/复位输入随关闭一起拆掉，防重复注册
       self:_hslotRemoveOfficialInput()
       self._hslot_official_key = nil
+      -- ⭐ 5.5.8：蓝眼纯色底板随关闭隐藏（下次 Open 再 Show）
+      if self._hslot_blue_bg ~= nil then self._hslot_blue_bg:Hide() end
       local was_suppressed = self._hslot_suppress
       self._hslot_suppress = false
       -- ⭐ 5.3 原型：蓝眼的官方格子滚动面板随关闭拆掉（先摘滚轮监听）

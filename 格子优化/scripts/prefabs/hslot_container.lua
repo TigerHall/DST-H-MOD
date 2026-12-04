@@ -67,10 +67,12 @@ params.hslot_container = {
     numslots = HSLOT_VAULT_SLOTS,
     animbank = "ui_boat_ancient_4x4",
     animbuild = "ui_boat_ancient_4x4",
-    pos = Vector3(-350, 240, 0),
+    -- ⭐ 5.5.8：蓝眼官方格子默认位置改为屏幕正中 (0,0)，拖动偏移仍单独存盘。
+    pos = Vector3(0, 0, 0),
     buttoninfo = {
       text = "󰀞",
-      position = Vector3(0, -190, 0),
+      -- ⭐ 5.5.9：10×16 格子底部在 y≈-562，按钮从 4x4 的 (0,-190) 下移到底边外
+      position = Vector3(0, -650, 0),
     },
   },
   type = "hslot_type",   -- 蓝色：独立 type（四色可同时开，不再互斥）
@@ -79,10 +81,16 @@ params.hslot_container = {
   end
 }
 
--- ⭐ 5.3：160 个占位（官方 ContainerWidget 按 slotpos 数量建 InvSlot）。
--- 坐标随意（原型会在 hslot_official_scroll 里重排成 10 列 × 16 行），只要数量够。
+-- ⭐ 5.5.7 性能测试版：蓝眼走官方 ContainerWidget 原生 160 格，必须给真实坐标。
+-- 官方 containerwidget.lua:134-158 按 slotpos 数量建 InvSlot 并逐个 SetPosition(v)。
+-- 10 列 ×16 行，间距 75（官方 fish_box 标准）；widget 自带 SetScale(0.6)，屏幕间距约 45。
+-- 5.5.8：官方格子自带 4x4 背景框装不下 160 格，modmain 会在格子底下铺一层纯蓝 Image
+-- 并向外扩边距（右键拖这块底板即可移动面板，不抢格子本身右键看物品）。
 for i = 1, HSLOT_VAULT_SLOTS do
-  table.insert(params.hslot_container.widget.slotpos, Vector3(0, 0, 0))
+  local col = (i - 1) % 10
+  local row = math.floor((i - 1) / 10)
+  table.insert(params.hslot_container.widget.slotpos,
+    Vector3(75 * (col - 4.5), 75 * (7.5 - row), 0))
 end
 
 -- ====================================================================
