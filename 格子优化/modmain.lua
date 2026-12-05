@@ -930,9 +930,22 @@ local function ArrangeContainerItems(inst)
     end
   end
 
-  -- Step 3: 按 prefab 字母顺序排序
+  -- Step 3: 按 prefab 字母顺序排序；同名物品用「耐久降序」做稳定键（5.6.4）
+  -- 否则 10 把耐久不同的镐子每次整理顺序都不同（table.sort 不稳定 + 取出顺序浮动）。
+  local function ItemDurability(it)
+    local c = it.components
+    if c == nil then return 0 end
+    if c.finiteuses then return c.finiteuses:GetPercent() or 0 end
+    if c.armor then return c.armor:GetPercent() or 0 end
+    if c.fueled then return c.fueled:GetPercent() or 0 end
+    if c.perishable then return c.perishable:GetPercent() or 0 end
+    return 0
+  end
   table.sort(items, function(a, b)
-    return a.prefab < b.prefab
+    if a.prefab ~= b.prefab then return a.prefab < b.prefab end
+    local da, db = ItemDurability(a), ItemDurability(b)
+    if da ~= db then return da > db end
+    return (a.GUID or 0) < (b.GUID or 0) -- 最终兜底：绝对稳定
   end)
 
   -- Step 4: 重新放入容器（同样 pcall：第三方 hook 若连"设 owner 为非 nil"也崩，别把整理变成崩服）
@@ -2324,9 +2337,10 @@ local function hslot_btn_fn(inst, doer)
 end
 
 -- ====================================================================
--- 紫/橙/黄月眼空间的专属增强按钮（各来一个不同玩法，2026-11-23）
+-- 紫/橙/黄月眼空间的专属增强按钮
 -- 统一模式：先排序 → 容器内彩虹宝石达到门槛 → 执行效果 → 消耗 1 颗 → 说话反馈
--- ⚠️ 蓝眼是"堆叠+16 + 复制bundle"，这里三个功能互不重复、也不和蓝眼重复。
+-- ⭐ 5.6.5 重排：紫=堆叠×2（原橙）；橙=修复至100%（新鲜度+装备，和绿眼一样）；
+--   黄=复制包裹×6（空间不够少复制，复制≥1 个就消耗）。
 -- ====================================================================
 local function ConsumeOneGem(container, gem_slot)
   local gem = container:GetItemInSlot(gem_slot)
@@ -2383,31 +2397,8 @@ local function MakeGemPowerBtn(min_gems, effect_fn, say_text)
   end
 end
 
--- 紫：消耗 16 颗 → 容器内装备耐久/燃料/护甲修满（食物不在紫的范畴，归黄）
+-- 紫：消耗 16 颗 → 容器内所有可堆叠物 ×2（5.6.5：原橙眼能力挪到紫）
 local purple_power_fn = MakeGemPowerBtn(16, function(container)
-  local did = false
-  for slot = 1, container:GetNumSlots() do
-    local item = container:GetItemInSlot(slot)
-    if item and item:IsValid() then
-      local fixed = false -- ⚠️ 每件物品独立判定（不能用函数级 did，否则没修的也 push repaired）
-      if item.components.finiteuses and item.components.finiteuses:GetPercent() < 0.9999 then
-        item.components.finiteuses:SetPercent(1.0); fixed = true
-      elseif item.components.fueled and item.components.fueled:GetPercent() < 0.9999 then
-        item.components.fueled:SetPercent(1.0); fixed = true
-      elseif item.components.armor and item.components.armor:GetPercent() < 0.9999 then
-        item.components.armor:SetPercent(1.0); fixed = true
-      end
-      -- ⭐ 只修未满的：已满的跳过，避免"什么都没变还扣宝石"
-      if fixed then
-        item:PushEvent("repaired"); did = true
-      end
-    end
-  end
-  return did
-end, "装备焕然一新 󰀏󰀏󰀏")
-
--- 橙：消耗 16 颗 → 容器内所有可堆叠物 ×2（门槛与蓝/紫/黄统一）
-local orange_power_fn = MakeGemPowerBtn(16, function(container)
   local did = false
   for slot = 1, container:GetNumSlots() do
     local item = container:GetItemInSlot(slot)
@@ -2421,20 +2412,77 @@ local orange_power_fn = MakeGemPowerBtn(16, function(container)
   return did
 end, "堆塔翻倍！ 󰀏󰀏󰀏")
 
--- 黄：消耗 16 颗 → 容器内所有食物新鲜度拉满（趣味台词）
-local yellow_power_fn = MakeGemPowerBtn(16, function(container)
+-- 橙：消耗 16 颗 → 修复至 100%（耐久/燃料/护甲 + 新鲜度全恢复，和绿眼一样）
+local orange_power_fn = MakeGemPowerBtn(16, function(container)
   local did = false
   for slot = 1, container:GetNumSlots() do
     local item = container:GetItemInSlot(slot)
-    if item and item:IsValid() and item.components.perishable
-        and item.components.perishable:GetPercent() < 0.9999 then
-      item.components.perishable:SetPercent(1.0)
-      item:PushEvent("repaired")
-      did = true
+    if item and item:IsValid() then
+      local repaired = false
+      local c = item.components
+      -- 耐久/燃料/护甲：跳过 ≤0.01% 将毁 和 ≈100% 已满（同 RepairContainerItems）
+      if c.finiteuses then
+        local pct = c.finiteuses:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then c.finiteuses:SetPercent(1.0); repaired = true end
+      elseif c.fueled then
+        local pct = c.fueled:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then c.fueled:SetPercent(1.0); repaired = true end
+      elseif c.armor then
+        local pct = c.armor:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then c.armor:SetPercent(1.0); repaired = true end
+      end
+      -- 新鲜度独立于装备判定：一件物品可同时修装备 + 修食物（和绿眼一致）
+      if c.perishable then
+        local pct = c.perishable:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then c.perishable:SetPercent(1.0); repaired = true end
+      end
+      if repaired then
+        item:PushEvent("repaired")
+        did = true
+      end
     end
   end
   return did
-end, "新鲜出炉，吃嘛嘛香！ 󰀏󰀏󰀏")
+end, "焕然一新！ 󰀏󰀏󰀏")
+
+-- 黄：消耗 16 颗 → 复制包裹最多 6 个（空间不够少复制，复制 ≥1 个就消耗宝石）
+-- 深度复制 unwrappable.itemdata（和蓝眼复制 bundle 同款，里面物品一起复制）
+local yellow_power_fn = MakeGemPowerBtn(16, function(container)
+  local first_bundle = nil
+  for slot = 1, container:GetNumSlots() do
+    local item = container:GetItemInSlot(slot)
+    if item and item:IsValid() and item:HasTag("bundle")
+        and item.components.unwrappable and item.components.unwrappable.itemdata then
+      first_bundle = item
+      break
+    end
+  end
+  if first_bundle == nil then return false end
+
+  local copied = 0
+  for _ = 1, 6 do
+    -- 每次重新问「还能再放一个吗」：空间不够就少复制，绝不硬塞
+    if container:CanAcceptCount(first_bundle, 1) <= 0 then break end
+    local copy = SpawnPrefab(first_bundle.prefab)
+    if copy == nil then break end
+    local src = first_bundle.components.unwrappable
+    if src.itemdata and copy.components.unwrappable then
+      local itemdata_copy = {}
+      for i, v in ipairs(src.itemdata) do
+        itemdata_copy[i] = deepcopy(v)
+      end
+      copy.components.unwrappable.itemdata = itemdata_copy
+      copy.components.unwrappable.origin = src.origin
+      -- 更新 bundle 外观（大小/图标匹配内部物品数量）
+      if copy.components.unwrappable.onwrappedfn then
+        copy.components.unwrappable.onwrappedfn(copy, #itemdata_copy)
+      end
+    end
+    container:GiveItem(copy)
+    copied = copied + 1
+  end
+  return copied > 0
+end, "礼尚往来 ×6！ 󰀏󰀏󰀏")
 
 local GEM_POWER_BTN_FN = {
   purple_fish_box = purple_power_fn,
@@ -2558,9 +2606,9 @@ end)
 if not GLOBAL.TheNet:IsDedicated() then
   local HslotVaultList = require("widgets/hslot_vault_list")
   local Image = GLOBAL.require("widgets/image")
-  -- ⭐ 5.5.8：蓝眼走官方原生 160 格，铺一层纯蓝底板（外延边距供右键拖动）。
-  -- ⭐ 5.5.6：蓝眼官方 160 格外框方案彻底弃用（拖动反复失效 + GetSize 数字坑），
-  -- 回退到 HslotVaultList 古董船面板（排序按钮 + 右键拖动 + 中键复位）。
+  -- ⭐ 5.6.4：四色（含蓝眼）统一回退到 HslotVaultList 滚动面板。
+  -- 5.5.6~5.6.3 官方原生 160 格外框/纯色底板/圆角玻璃等方案全部弃用
+  --（拖动反复被叠层抢命中 + GetSize 数字坑；且客机卡顿实测与原生无关，是网络延迟）。
   -- OfficialScroll / OfficialFrame 两个原型模块都不再 require。
 
   -- 月眼仓库：四个口袋空间共用同一套列表界面，只换底色 / 关闭用的 key。
@@ -2569,12 +2617,13 @@ if not GLOBAL.TheNet:IsDedicated() then
   --   key     : TheWorld:GetPocketDimensionContainer 的世界 key
   -- 位置不再需要参数：面板默认就是屏幕正中，之后拖动的位置按容器分开记忆。
   -- 已删除任何"右移让位"（面板自身 260 + 官方容器层 300）——会挤到别的格子 UI。
-  -- ⭐ 5.5.7 性能测试版：蓝眼临时移出换皮表 → 走官方 ContainerWidget 原生 160 格。
-  -- 目的：对照测试「官方原生格子 vs HslotVaultList 虚拟滚动」的客机打开卡顿。
-  -- ⚠️ 纯测试版：不加外框/拖动/排序（避开 5.5.x 命中判定崩），只在 Open/Refresh 埋计时日志。
-  -- 紫/橙/黄仍走 HslotVaultList（滚动）作对照组。
+  -- ⭐ 5.6.4：蓝眼回归 HslotVaultList，四色统一同一套滚动 UI。
+  -- 5.5.7~5.6.3 把蓝眼临时移出换皮表、改走官方原生 160 格做客机卡顿对照测试，
+  -- 实测结论：官方原生在客机【一样卡】→ 卡顿不在我们的 UI，而在网络传输（160 槽 netvar 同步）。
+  -- 原生方案还带来右键拖动被叠层抢命中等一连串问题，故回退。
   -- ⚠️ 蓝眼的 fridge tag / 无限堆叠 / 宝石按钮回调在 POCKET_MAP 循环里，和 theme 无关，照常生效。
   local VAULT_THEMES = {
+    hslot_container = { r = 0.28, g = 0.52, b = 0.95, key = "hslot" }, -- 蓝宝石（回归）
     purple_fish_box = { r = 0.68, g = 0.34, b = 0.92, key = "purple_fish" }, -- 紫宝石
     orange_fish_box = { r = 1.00, g = 0.58, b = 0.16, key = "orange_fish" }, -- 橙宝石
     yellow_fish_box = { r = 1.00, g = 0.86, b = 0.18, key = "yellow_fish" }, -- 黄宝石
@@ -2795,23 +2844,11 @@ if not GLOBAL.TheNet:IsDedicated() then
   local OFFICIAL_POS_KEYS = {
     shadow_container         = "hslot_official_pos_red",
     rabbitkinghorn_container = "hslot_official_pos_green",
-    -- ⭐ 5.5.8：蓝眼官方 160 格也走这套拖动/复位；默认位置 (0,0)，偏移单独存盘。
-    hslot_container          = "hslot_official_pos_blue",
   }
   local OFFICIAL_DEFAULT_Y = 220
-  local OFFICIAL_DEFAULT_Y_BY_KEY = {
-    hslot_official_pos_blue = 0, -- 蓝眼默认屏幕正中，红/绿仍是官方的 (0,220)
-  }
-
-  -- ⭐ 5.5.8：蓝眼官方格子底板（纯蓝 + 外延边距）。
-  -- 格子 10×16、间距 75、格子半宽约 37.5 → 核心区 x±375 / y±600（局部坐标）。
-  -- 底板比核心区每边再外扩 90 → 930×1380；缩 0.6 后约 558×828，1080p 可完整显示。
-  -- 官方格子 hover 会放大（约 1.2 倍），核心区再放宽 10 防误判。
-  local BLUE_BG_W, BLUE_BG_H = 930, 1380
-  local BLUE_CORE_X, BLUE_CORE_Y = 385, 610
-  local BLUE_HALF_X, BLUE_HALF_Y = BLUE_BG_W / 2, BLUE_BG_H / 2
+  -- ⭐ 5.6.4：蓝眼原生路径撤除（回归 HslotVaultList），对应的默认 Y=0 覆盖项删除。
   local function OfficialDefaultY(key)
-    return OFFICIAL_DEFAULT_Y_BY_KEY[key] or OFFICIAL_DEFAULT_Y
+    return OFFICIAL_DEFAULT_Y
   end
   local OFFICIAL_OFFSET_CACHE = {}
   local function LoadOfficialOffset(key)
@@ -2932,10 +2969,7 @@ if not GLOBAL.TheNet:IsDedicated() then
       local wp = w:GetWorldPosition()
       local s = w._hslot_ws
       local lx, ly = (m.x - wp.x) * s.x, (m.y - wp.y) * s.y
-      if w._hslot_official_key == "hslot_official_pos_blue" then
-        -- 5.5.8：底板整块（含外延边距）都算面板命中
-        return math.abs(lx) <= BLUE_HALF_X and math.abs(ly) <= BLUE_HALF_Y
-      end
+      -- ⭐ 5.6.4：蓝眼原生命中分支撤除（只红/绿走这套官方拖动）
       -- 官方 3x4 格中心 ±75/±112.5（widget 局部），按钮在 (0,-190)
       return math.abs(lx) <= 130 and ly <= 150 and ly >= -220
     end
@@ -2943,18 +2977,7 @@ if not GLOBAL.TheNet:IsDedicated() then
     self._hslotIsOverOfficialBackground = function(w)
       if not w:_hslotIsOverOfficialPanel() then return false end
       local m = TheInput:GetScreenPosition()
-      if w._hslot_official_key == "hslot_official_pos_blue" then
-        -- 蓝眼：只认「底板外延边距」这块空白，格子区（含 hover 放大余量）不抢，
-        -- 这样右键看物品 / Shift 转移全部保持原生，只有边沿空白处能拖。
-        if w._hslot_ws == nil then w:_hslotRefreshOfficialScale() end
-        local wp = w:GetWorldPosition()
-        local s = w._hslot_ws
-        local lx, ly = (m.x - wp.x) * s.x, (m.y - wp.y) * s.y
-        if math.abs(lx) <= BLUE_CORE_X and math.abs(ly) <= BLUE_CORE_Y then
-          return false
-        end
-        return true
-      end
+      -- 红/绿：格子上右键仍是「查看物品」，Shift 转移保持原生，只有真正空白处才抓来拖。
       for _, slot in pairs(w.inv or {}) do
         if slot ~= nil and slot.HitTest ~= nil and slot:HitTest(m.x, m.y) ~= nil then
           return false
@@ -2967,15 +2990,7 @@ if not GLOBAL.TheNet:IsDedicated() then
       return true
     end
 
-    -- ⭐ 5.5.8：蓝眼官方 160 格底下铺纯蓝 Image。必须在格子之下、bganim/bgimage 之上，
-    -- 用 MoveToBack 后 AddChild 顺序：先建底板再让官方 Open 建格子 → 格子自然在上。
-    -- 这里在 ctor 阶段就建好底板，Open 时只 Show/Hide，避免反复开关反复建。
-    self._hslot_blue_bg = self:AddChild(Image("images/ui.xml", "white.tex"))
-    self._hslot_blue_bg:SetTint(0.10, 0.35, 0.85, 0.60) -- 蓝宝石色，半透明但足够看清拖动边
-    self._hslot_blue_bg:SetSize(BLUE_BG_W, BLUE_BG_H)
-    self._hslot_blue_bg:SetPosition(0, 0)
-    self._hslot_blue_bg:MoveToBack() -- 沉到官方 bganim/bgimage 之下
-    self._hslot_blue_bg:Hide()
+    -- ⭐ 5.6.4：蓝眼呼吸/纯色背景随原生路径一起撤除（蓝眼回归 HslotVaultList）。
 
     self._hslotApplyOfficialPos = function(w)
       local key = w._hslot_official_key
@@ -3092,8 +3107,8 @@ if not GLOBAL.TheNet:IsDedicated() then
 
     local old_Open = self.Open
     self.Open = function(self, container, doer)
-      -- ⭐ 5.5.8 --DIAG：性能对照计时（GetTimeReal 真实毫秒，GetTime 是 tick 粒度测不出）。
-      -- 蓝眼=官方原生 160 格，紫/橙/黄=HslotVaultList 滚动。
+      -- ⭐ 5.5.8 --DIAG：性能计时（GetTimeReal 真实毫秒，GetTime 是 tick 粒度测不出）。
+      -- 5.6.4 起四色统一 HslotVaultList 滚动，保留计时用于观察网络延迟。
       local perf_t0 = PerfNowMs()
       local theme = (container ~= nil) and VAULT_THEMES[container.prefab] or nil
       if theme == nil and self._hslot_suppress then
@@ -3105,25 +3120,9 @@ if not GLOBAL.TheNet:IsDedicated() then
       self._hslot_keep_visible = VAULT_KEEP_WIDGET_VISIBLE
       old_Open(self, container, doer)
       local prefab = container and container.prefab
+      -- ⭐ 5.6.4：蓝眼原生路径已移除（回归 HslotVaultList，四色统一）。
+      -- 轮盘点击 → 服务端 → 客户端 Open 的端到端计时仍保留（诊断网络延迟）。
       if prefab == "hslot_container" then
-        -- 原生格子：old_Open 已建好 160 个 InvSlot，测这段构建耗时
-        print(string.format("[hslot][perf] native-open prefab=%s oldOpen=%.2fms",
-          tostring(prefab), PerfNowMs() - perf_t0))
-        -- ⭐ 5.5.9：官方 4x4 背景拉高到和纯蓝底板一样大（930×1380）。
-        -- ModDragZoomUI 默认右键拖动/中键复位，且只把 bganim/bgimage 注册为命中目标：
-        --   workshop/2885137047/modmain.lua:177 acttargets = {self.bganim, self.bgimage}
-        -- 它还会代理 ContainerWidget:SetPosition → 我们自己的拖动/复位写位置会被拦掉，
-        -- 所以蓝眼**不再调用** ApplyOfficialPos / InstallOfficialInput，统一交给通用拖动 mod。
-        -- 但 _hslot_official_key 仍要设：playerhud 的 ESC 关闭要靠它识别。
-        if self.bganim ~= nil then
-          self.bganim:SetScale(BLUE_BG_W / 330, BLUE_BG_H / 330, 1)
-        end
-        if self._hslot_blue_bg ~= nil then
-          self._hslot_blue_bg:Show()
-          self._hslot_blue_bg:MoveToBack()
-        end
-        self._hslot_official_key = OFFICIAL_POS_KEYS[prefab]
-        -- 端到端：轮盘点击 → RPC → 服务端 → 客户端 Open（含网络延迟）
         local t_click = PERF_TOGGLE_T.hslot
         PERF_TOGGLE_T.hslot = nil
         print(string.format("[hslot][perf] blue-click-to-open=%s",
@@ -3253,14 +3252,8 @@ if not GLOBAL.TheNet:IsDedicated() then
       if self.container ~= nil and VAULT_THEMES[self.container.prefab] ~= nil then
         return
       end
-      -- ⭐ 5.5.8 --DIAG：官方原生格子 Refresh（全量遍历 160 槽）耗时。
-      local is_blue = self.container ~= nil and self.container.prefab == "hslot_container"
-      local t0 = is_blue and PerfNowMs() or nil
-      local result = old_Refresh(self, ...)
-      if t0 ~= nil then
-        print(string.format("[hslot][perf] native-refresh %.2fms", PerfNowMs() - t0))
-      end
-      return result
+      -- ⭐ 5.6.4：蓝眼已回归 HslotVaultList，四色 Refresh 全部跳过，原生计时撤除。
+      return old_Refresh(self, ...)
     end
 
     local old_Close = self.Close
@@ -3268,8 +3261,6 @@ if not GLOBAL.TheNet:IsDedicated() then
       -- ⭐ 4.8.4：红/绿官方格子的拖动/复位输入随关闭一起拆掉，防重复注册
       self:_hslotRemoveOfficialInput()
       self._hslot_official_key = nil
-      -- ⭐ 5.5.8：蓝眼纯色底板随关闭隐藏（下次 Open 再 Show）
-      if self._hslot_blue_bg ~= nil then self._hslot_blue_bg:Hide() end
       local was_suppressed = self._hslot_suppress
       self._hslot_suppress = false
       -- ⭐ 5.3 原型：蓝眼的官方格子滚动面板随关闭拆掉（先摘滚轮监听）

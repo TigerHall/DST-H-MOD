@@ -20,19 +20,24 @@ local saved_dial_pos = nil
 local saved_dial_pos_loaded = false
 local active_dial = nil   -- 当前 dial 实例（异步读盘回来时应用位置）
 
-local function LoadDialPos()
-    if saved_dial_pos_loaded then return saved_dial_pos end
+local function LoadDialPos(onLoaded)
+    if saved_dial_pos_loaded then
+        if onLoaded ~= nil then onLoaded(saved_dial_pos) end
+        return saved_dial_pos
+    end
     saved_dial_pos_loaded = true
     TheSim:GetPersistentString(DIAL_POS_SAVE_KEY, function(ok, data)
-        if not ok or data == nil or data == "" then return end
-        local sx, sy = string.match(data, "([%-%d%.]+),([%-%d%.]+)")
-        if sx == nil or sy == nil then return end
-        saved_dial_pos = Vector3(tonumber(sx), tonumber(sy), 0)
-        -- 读盘回调时才把值应用上去（widget 可能已经建好）
-        if active_dial ~= nil and active_dial.inst ~= nil and active_dial.inst:IsValid() then
-            active_dial:SetPosition(saved_dial_pos)
-            active_dial:UpdateFacing()
+        if ok and type(data) == "string" and data ~= "" then
+            local sx, sy = string.match(data, "([%-%d%.]+),([%-%d%.]+)")
+            if sx ~= nil and sy ~= nil then
+                saved_dial_pos = Vector3(tonumber(sx), tonumber(sy), 0)
+            end
         end
+        print("[hslot][dial] loadpos ok=" .. tostring(ok) .. " data=" .. tostring(data))
+        -- ⭐ 5.6.2：用闭包回调把值交回「当前实例」，不再依赖模块级 active_dial 单例
+        -- （HUD 重建时旧实例的 onremove 可能在新实例构造之后才触发，把 active_dial 清掉，
+        --   导致读盘回来后找不到实例 → 位置丢失）。
+        if onLoaded ~= nil then onLoaded(saved_dial_pos) end
     end)
     return saved_dial_pos
 end
@@ -255,7 +260,12 @@ local ChesterDial = Class(Widget, function(self, on_gem_click, unlock_enabled, o
     self._mousebtn = TheInput:AddMouseButtonHandler(function(button, down, x, y)
         if not self:IsVisible() then return end
         if button == MOUSEBUTTON_MIDDLE and down then
-            self:ResetToDefaultPos()   -- 中键复原（任何位置都响应）
+            -- ⭐ 5.6.4：中键复位只在轮盘范围内响应（和右键拖动同样的命中判定）。
+            -- 之前任何位置按中键都会复位——点别处（含别的空间面板）也会跟着归位，误触明显。
+            local hit_mid = hit_test(x, y)
+            if hit_mid ~= nil then
+                self:ResetToDefaultPos()
+            end
             return
         end
         local hit, idx = hit_test(x, y)
@@ -290,11 +300,20 @@ local ChesterDial = Class(Widget, function(self, on_gem_click, unlock_enabled, o
         self:_BindUnlockListener()
     end
 
-    -- 位置记忆：注册实例 + 应用已存位置（GetPersistentString 回调同步）。
-    -- ⚠️ 默认定位也放这里统一处理——modmain 不能再 SetPosition，否则会覆盖存档位置！
+    -- 位置记忆：先放默认位置，再异步读档覆盖。
+    -- ⭐ 5.6.2 修复：旧写法 `cached_pos = LoadDialPos(); self:SetPosition(cached_pos or DefaultPos())`
+    --   在 GetPersistentString 同步回调时，回调里 SetPosition(saved) 会被下一行 DefaultPos 覆盖 → 重进丢位置。
+    --   现在统一：默认位置先落，回调回来再用闭包直接写回 self，无论同步/异步都保留存档位置。
+    -- ⚠️ modmain 也不能再 SetPosition，否则会覆盖存档位置。
     active_dial = self
-    local cached_pos = LoadDialPos()
-    self:SetPosition(cached_pos ~= nil and cached_pos or self:DefaultPos())
+    self:SetPosition(self:DefaultPos())
+    LoadDialPos(function(pos)
+        if pos == nil then return end
+        if self.inst ~= nil and not self.inst:IsValid() then return end
+        self:SetPosition(pos)
+        self:UpdateFacing()
+        print("[hslot][dial] apply saved pos " .. tostring(pos.x) .. "," .. tostring(pos.y))
+    end)
 
     -- ⚠️ 不要在构造里调 UpdateFacing：此时 dial 还没 AddChild/SetPosition，
     --    GetWorldPosition 是错的。朝向改到 OnShow 里判断（每次显示都重新算）。

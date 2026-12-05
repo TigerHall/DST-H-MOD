@@ -49,7 +49,7 @@ end
 
 --  基础信息
 name = L and "H-Cane Enhancement" or "H-手杖强化"
-version = "6.6"
+version = "6.7"
 description =
     L and
     ("V" .. version .. "\n" .. [[
@@ -223,6 +223,19 @@ configuration_options = {
     "Damage increases with each attack, max damage in continuous combat",
     "关闭叠加效果，伤害保持基础值不变",
     "Disable ramping effect, damage remains at base value"
+  ),
+  -- 一柱擎天（独立开关：每 6 次命中落柱 + 六向刀光）
+  addConfig(
+    "monkey_pillar",
+    "一柱擎天",
+    "Mighty Pillar",
+    true,
+    "每命中 6 次从天而降一根光柱，落地时对半径 8 范围造成 200 伤害（玩家/鬼魂/友方随从免疫），并直接摧毁树木、矿物、建筑（捕虫网除外）。群攻命中同样计数，可多处触发",
+    "Every 6 hits summons a falling pillar: 200 damage in radius 8 (players/ghosts/allies immune) and instantly destroys trees, rocks and structures (except nets). AoE hits also count and can trigger multiple pillars",
+    "开启：6 连击自动落柱，小心基地附近误拆",
+    "On: every 6th hit drops a pillar, watch out near your base",
+    "关闭：不落柱、不放刀光",
+    "Off: no pillar and no striker slashes"
   ),
   -- 掌掴击飞（独立开关，和伤害互不影响）
   addConfig(

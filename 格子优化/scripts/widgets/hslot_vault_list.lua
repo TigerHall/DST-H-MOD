@@ -82,6 +82,11 @@ local FILTER_BG_VISIBLE = false
 -- 想更透就调小这个值（0.15 已经很淡），0 就是全透明只剩金边。
 local BG_R, BG_G, BG_B = 0.28, 0.52, 0.95 -- 蓝宝石色（兜底；实际由 theme 传入）
 local FRAME_BG_ALPHA = 0.22
+-- ⭐ 5.6.5：四色半透明背景呼吸灯（复用选中图标的 0.05s task，不另起定时器）
+--   alpha 在 MIN↔MAX 间起伏，中心 ≈ 原 0.22 不动观感；周期比跑马灯慢更舒缓。
+local FRAME_BG_ALPHA_MIN = 0.13
+local FRAME_BG_ALPHA_MAX = 0.33
+local BG_BREATH_SPEED = 2.4
 
 -- 选中分类图标的手杖同款跑马灯（0.05 秒一帧，1.6 秒一圈色相）
 local FLASH_STEP = 0.05
@@ -306,6 +311,21 @@ local function StackOf(item)
     return st ~= nil and st:StackSize() or 1
 end
 
+-- ⭐ 5.6.4：物品「新旧/耐久」稳定排序键（0~1，越新越大）。
+-- 同名物品（如 10 把耐久不同的镐子）只按 prefab 排时顺序不固定 —— 每次刷新
+-- GUID 顺序/取出顺序都会变。追加这个固有属性作为第二排序键后顺序稳定。
+-- 官方 itemtile.lua:397-407 客户端就是从 item.components 读这些百分比，可读。
+local function DurabilityOf(item)
+    if item == nil then return 0 end
+    local c = item.components
+    if c == nil then return 0 end
+    if c.finiteuses ~= nil then return c.finiteuses:GetPercent() or 0 end
+    if c.armor ~= nil then return c.armor:GetPercent() or 0 end
+    if c.fueled ~= nil then return c.fueled:GetPercent() or 0 end
+    if c.perishable ~= nil then return c.perishable:GetPercent() or 0 end
+    return 0
+end
+
 -- ⭐ 官方 ScrollingGrid 的两个回调（templates.lua:1961）。
 -- 官方 Grid:FillGrid 会自动摆放格子，这里只建结构、不 SetPosition。
 -- item_ctor_fn(context, index) 返回单个格子 widget。
@@ -382,13 +402,12 @@ local function LoadSortMode()
         local n = tonumber(data)
         if n == SORT_ALPHA or n == SORT_QTY then
             cached_sortmode = n
-            -- 面板已经开着的话，把按钮文字和显示顺序一起更新
+            -- 面板已经开着的话，把按钮图标和显示顺序一起更新（四色都要）
             for _, list in pairs(active_lists) do
-                if list.container_key == "hslot" and list.scrolllist ~= nil then
+                if list.scrolllist ~= nil then
                     list.sortmode = n
-                    if list.sort_button ~= nil then
-                        list.sort_button:SetText(list:_SortModeText())
-                    end
+                    list:_UpdateSortIcons()
+                    list:SortDisplayLocal()
                     list:RefreshData(true)
                 end
             end
@@ -582,29 +601,10 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
         self.filter_glows[def.id] = glow
     end
 
-    -- ⭐ 5.4.2：蓝眼用「简存式排序按钮」替代 5 个分类筛选图标。
-    -- 隐藏筛选行 + 分隔线（info 统计保留：used/N 与排序无关）。
-    -- UpdateFilterButtons 只做 Select/SetScale 不 Show，隐藏不会被刷回来。
-    if self.container_key == "hslot" then
-        self.line:Hide()
-        for _, root in pairs(self.filter_roots) do
-            root:Hide()
-        end
-        self.sortmode = LoadSortMode()
-        self.sort_button = self:AddChild(ImageButton(
-            "images/global_redux.xml",
-            "button_carny_long_normal.tex",
-            "button_carny_long_hover.tex",
-            "button_carny_long_disabled.tex",
-            "button_carny_long_down.tex"
-        ))
-        self.sort_button.scale_on_focus = false
-        self.sort_button:ForceImageSize(150, 38)
-        self.sort_button:SetText(self:_SortModeText())
-        self.sort_button:SetTextSize(26)
-        self.sort_button:SetPosition(0, FILTER_Y)
-        self.sort_button:SetOnClick(function() self:ToggleSortMode() end)
-    end
+    -- ⭐ 5.6.6：四色 UI 完全一致 —— 顶部统一是 5 个分类筛选按钮，
+    -- 不再给蓝眼单独藏筛选行 / 加排序按钮。排序切换挪到底部整理按钮上。
+    -- 排序模式四色共用，任何颜色点底部按钮都能切 ID序 / 数量序。
+    self.sortmode = LoadSortMode()
 
     -- ⭐ 网格专用缩放层（照搬简存 terminalwidget.lua:813-815）：
     -- gridroot 只包住网格，SetScale(0.6)；面板边框/筛选/按钮都在 self 上不缩放。
@@ -656,11 +656,14 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
         btn:SetOnClick(cb)
         return btn
     end
-    -- 整理：只发官方 DoWidgetButtonAction RPC，服务端仍走 hslot_btn_fn
-    -- （排序 + 消耗彩虹宝石堆叠/复制 bundle），逻辑不重写
+    -- ⭐ 5.6.6：底部按钮 = 排序切换 + 合并堆叠整理（四色统一）。
+    --   图标即排序模式：背包=ID/名字序、箱子=数量序；点一下切模式，
+    --   同时照旧发官方 DoWidgetButtonAction RPC 做合并堆叠 + 彩虹宝石增强。
     self.btn_sort = MakeBottomButton(ICON_BACKPACK, SORT_X, function()
-        self:DoSortButton()
+        self:ToggleSortMode()  -- 切显示顺序（背包 ID序 / 箱子 数量序）
+        self:DoSortButton()    -- 合并堆叠整理（服务端 RPC）
     end)
+    self:_UpdateSortIcons()
     -- 关闭：复用同一个 mod RPC 把容器关掉（打开状态下 toggle 就是关闭）
     self.btn_close = MakeBottomButton(ICON_WORMHOLE, CLOSE_X, function()
         self:DoCloseButton()
@@ -758,11 +761,34 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
     -- 位置：四色各归自己象限（DefaultPos），有记忆偏移时叠上去
     self:ApplyPos()
     self:UpdateFilterButtons()
-    self:_RebuildMirror()  -- ⭐ 5.2.2：首次打开全量建镜像（之后靠事件增量）
-    self:RefreshData(true) -- 首次打开必须建布局，绕过数据指纹门禁
+    -- ⭐ 5.6.4：先出 UI 骨架，下一帧再灌数据（客机网络延迟优化）。
+    -- 原本这里同步 _RebuildMirror()（GetItems 读 netvar 走网络）+ RefreshData（建 160 格），
+    -- 客机打开时会「卡一下才看到面板」。现在先用空 data 铺出可见的空格子框架，
+    -- 数据读取/填格子延到下一帧 —— 玩家先看到面板，数据到了再逐渐填充。
+    self:_RefreshDeferred()
     self:StartFlash()
     self:StartUpdating()
 end)
+
+-- ⭐ 5.6.4：延迟数据渲染 —— UI（面板/按钮/空格子框架）先可见，真实数据下一帧再灌。
+-- 空 data（item=nil）经 VaultApply 会 cell:Show() 画出空格子框，正是「先画格子轮廓」。
+function HslotVaultList:_RefreshDeferred()
+    local numslots = self.container ~= nil and self.container:GetNumSlots() or 0
+    if numslots > 0 then
+        local skeleton = {}
+        for i = 1, numslots do
+            skeleton[i] = { slot = i, item = nil }
+        end
+        self.scrolllist:SetItemsData(skeleton)
+        self.info:SetString(string.format("%s …/%d", ICON_CHEST, numslots))
+    end
+    -- 下一帧：读 netvar 建镜像 + 灌真实数据（事件驱动刷新会自动跟上后续变动）
+    self.inst:DoTaskInTime(0, function()
+        if not self.inst:IsValid() or self.container == nil then return end
+        self:_RebuildMirror()
+        self:RefreshData(true) -- 首次灌数据，绕过数据指纹门禁
+    end)
+end
 
 -- 选中分类图标的跑马灯（手杖图标同款：色相循环 + 混白提亮 + 白光呼吸）
 function HslotVaultList:StartFlash()
@@ -792,6 +818,14 @@ function HslotVaultList:StartFlash()
             local a = 0.1 + 0.9 * (math.sin(t * 2 * math.pi / FLASH_SPEED) + 1) / 2
             glow:SetTint(1, 1, 1, a)
         end
+        -- ⭐ 5.6.5：四色半透明背景呼吸灯，复用这条 0.05s task（不另起定时器）。
+        -- SetBackgroundTint 内部只是给 3 块 mid/elements 改 SetTint（templates.lua:1870），
+        -- 每帧 3 次 tint，四开也才 12 次，开销可忽略；周期 2.4s 比跑马灯更缓。
+        if self.frame ~= nil then
+            local ba = FRAME_BG_ALPHA_MIN + (FRAME_BG_ALPHA_MAX - FRAME_BG_ALPHA_MIN)
+                * (math.sin(t * 2 * math.pi / BG_BREATH_SPEED) + 1) / 2
+            self.frame:SetBackgroundTint(self.bg_r, self.bg_g, self.bg_b, ba)
+        end
     end)
 end
 
@@ -799,6 +833,10 @@ function HslotVaultList:StopFlash()
     if self._flashtask ~= nil then
         self._flashtask:Cancel()
         self._flashtask = nil
+    end
+    -- ⭐ 5.6.5：停呼吸时把背景 alpha 复位到基础值，别停在中间态
+    if self.frame ~= nil then
+        self.frame:SetBackgroundTint(self.bg_r, self.bg_g, self.bg_b, FRAME_BG_ALPHA)
     end
 end
 
@@ -1078,18 +1116,19 @@ function HslotVaultList:SetFilter(id)
     self:RefreshData(true) -- 筛选变了必须重排，绕过数据指纹门禁
 end
 
--- ⭐ 5.4.2：简存式排序按钮文字（和 terminalwidget.lua:92-102 同款）
-function HslotVaultList:_SortModeText()
-    return "排序: " .. ((self.sortmode == SORT_QTY) and "数量" or "字母")
+-- ⭐ 5.6.6：底部按钮图标 = 当前排序模式（背包=ID/名字序、箱子=数量序）。
+function HslotVaultList:_UpdateSortIcons()
+    if self.btn_sort == nil then return end
+    self.btn_sort:SetText((self.sortmode == SORT_QTY) and ICON_CHEST or ICON_BACKPACK)
 end
 
 function HslotVaultList:ToggleSortMode()
     self.sortmode = (self.sortmode == SORT_QTY) and SORT_ALPHA or SORT_QTY
     SaveSortMode(self.sortmode)
-    if self.sort_button ~= nil then
-        self.sort_button:SetText(self:_SortModeText())
-    end
+    self:_UpdateSortIcons()
     self._scroll_top_until = GetTime() -- 切排序回顶
+    -- 映射路径下排序体现在 _display_guids；重排显示身份序列再刷布局。
+    self:SortDisplayLocal()
     self:RefreshData(true)             -- 排序变了必须重排，绕过数据指纹门禁
 end
 
@@ -1106,22 +1145,18 @@ function HslotVaultList:DoSortButton()
     if rep == nil or rep:IsBusy() then
         return
     end
-    -- ⭐ 5.3.7：蓝眼直连模式没有 _display_guids，显示位就是真实槽位；
-    -- 服务端整理后事件会增量改 _items，这里只管发 RPC + 回顶，不做本地映射排序。
-    if self.container_key ~= "hslot" then
-        -- 只重排「自己这一份」的显示身份序列，服务端槽位一个都不动
-        self:SortDisplayLocal()
-    end
+    -- ⭐ 5.6.6：四色统一走映射路径 —— 本地只发 RPC，服务端负责合并堆叠 +
+    -- 彩虹宝石增强（蓝+16/复制、紫×2、橙修复、黄复制×6）；显示顺序由
+    -- ToggleSortMode → SortDisplayLocal 按当前 sortmode 重排（不走真实槽位）。
     -- 整理是服务端异步做的，会连续来好几波物品变动事件。
     -- 用时间窗盖住整段过程：期间每次刷新都回顶、也不跟着物品乱跳
     self._scroll_top_until = GetTime() + 1.2
-    self:RefreshData(true) -- 本地序列刚重排，数据没变也要刷，绕过门禁
-    -- 仍发 RPC：服务端负责合并堆叠 + 彩虹宝石增强（蓝+16/复制、紫修、橙翻倍、黄保鲜）
     SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
 end
 
--- ⭐ 4.8.4：把当前显示身份序列按 prefab 排序（和服务端 ArrangeContainerItems 同一判据）。
--- 只改本地 _display_guids，不动容器槽位 → 其他玩家界面不受影响。
+-- ⭐ 4.8.4：把当前显示身份序列按当前排序模式重排（只改本地 _display_guids）。
+-- ⭐ 5.6.6：四色统一，支持两种模式 —— 背包=ID/名字序、箱子=数量降序。
+-- 同名物品用耐久降序 + GUID 兜底，保证顺序稳定不跳。
 function HslotVaultList:SortDisplayLocal()
     if self.container == nil then return end
     local items = self._items or {}
@@ -1133,10 +1168,32 @@ function HslotVaultList:SortDisplayLocal()
         local slot = (guid ~= nil) and self._guid_slot[guid] or nil
         local item = slot ~= nil and items[slot] or nil
         if item ~= nil then
-            order[#order + 1] = { guid = guid, prefab = item.prefab }
+            local stack = item.components.stackable
+            order[#order + 1] = {
+                guid = guid,
+                prefab = item.prefab or "",
+                qty = (stack ~= nil and stack.stacksize) or 1,
+                dur = DurabilityOf(item),
+            }
         end
     end
-    table.sort(order, function(a, b) return a.prefab < b.prefab end)
+    local mode = self.sortmode or SORT_ALPHA
+    table.sort(order, function(a, b)
+        local result = nil
+        if mode == SORT_QTY then
+            -- 数量降序 → prefab → 耐久降序 → GUID
+            if a.qty ~= b.qty then result = a.qty > b.qty end
+            if result == nil and a.prefab ~= b.prefab then result = a.prefab < b.prefab end
+        else
+            -- ID/名字序：prefab → 耐久降序 → 数量降序 → GUID
+            if a.prefab ~= b.prefab then result = a.prefab < b.prefab end
+            if result == nil and a.dur ~= b.dur then result = a.dur > b.dur end
+            if result == nil and a.qty ~= b.qty then result = a.qty > b.qty end
+        end
+        if result == nil then result = a.dur > b.dur end
+        if result == nil then result = a.guid < b.guid end
+        return result
+    end)
     self._display_guids = {}
     self._display_set = {}
     for i = 1, numslots do
@@ -1307,53 +1364,8 @@ function HslotVaultList:RefreshData(force)
         end
     end
 
-    -- ⭐⭐ 5.4.2 蓝眼排序：本地按 prefab（物品 id）字母 / 堆叠数量排序，**不走 _display_guids**。
-    -- 只改本地显示顺序：data[i].slot 仍是真实槽位 → 拖放/右键/Shift/制作材料全走官方。
-    -- 末尾补齐空格 widget：排序后仍有空槽可拖入（简存压缩显示会丢掉这个能力）。
-    local is_direct = (self.container_key == "hslot")
-    if is_direct then
-        local entries = {}
-        local empty_slots = {}
-        for slot = 1, numslots do
-            local item = items[slot]
-            if item ~= nil then
-                local stack = item.components.stackable
-                entries[#entries + 1] = {
-                    slot = slot,
-                    item = item,
-                    prefab = item.prefab or "",
-                    qty = (stack ~= nil and stack.stacksize) or 1,
-                    guid = item.GUID or 0,
-                }
-            else
-                empty_slots[#empty_slots + 1] = slot
-            end
-        end
-        local mode = self.sortmode or SORT_ALPHA
-        table.sort(entries, function(a, b)
-            local result = nil
-            if mode == SORT_QTY then
-                -- 数量降序 → 数量相同按 prefab → 再按 GUID（简存 SortGridData 同款判据）
-                if a.qty ~= b.qty then result = a.qty > b.qty end
-                if result == nil and a.prefab ~= b.prefab then result = a.prefab < b.prefab end
-            else
-                -- 字母序：prefab → 数量降序 → GUID
-                if a.prefab ~= b.prefab then result = a.prefab < b.prefab end
-                if result == nil and a.qty ~= b.qty then result = a.qty > b.qty end
-            end
-            if result == nil then result = a.guid < b.guid end
-            return result
-        end)
-        for _, e in ipairs(entries) do
-            data[#data + 1] = { slot = e.slot, item = e.item }
-        end
-        for _, slot in ipairs(empty_slots) do
-            data[#data + 1] = { slot = slot, item = nil }
-        end
-        self.info:SetString(string.format("%s %d/%d", ICON_CHEST, used, numslots))
-        self.info:SetColour(1, 1, 1, 1)
-    else
-        -- ⭐ 4.8.4：每次都按「身份序列 → 当前槽位」重算映射。
+    -- ⭐ 5.6.6：四色统一走映射路径（蓝眼不再直连排序）。
+    -- ⭐ 4.8.4：每次都按「身份序列 → 当前槽位」重算映射。
         -- 服务端整理 / 别的玩家取物会把物品搬到别的槽位，不重算的话我这边同一批物品
         -- 就跟着换位了。_display_guids 本身只在自己点整理时才变，
         -- 取走物品原位留洞 → 保留原来的「冻结布局」手感（后面的物品不会缩上来）。
@@ -1389,7 +1401,6 @@ function HslotVaultList:RefreshData(force)
             self.info:SetString(string.format("%s %d/%d", ICON_CHEST, shown, numslots))
             self.info:SetColour(1, 0.32, 0.26, 1)
         end
-    end
 
     self.scrolllist:SetItemsData(data)
 

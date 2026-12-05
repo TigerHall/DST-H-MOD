@@ -14,6 +14,7 @@ local config                     = {
   range_attack = GetModConfigData("range_attack"),
   extra_damage = GetModConfigData("extra_damage"),
   pillow_knockback = GetModConfigData("pillow_knockback"),
+  monkey_pillar = GetModConfigData("monkey_pillar"),
   hit_flicker = GetModConfigData("hit_flicker"),
   aoe_damage_ratio = GetModConfigData("aoe_damage_ratio"),
   life_drain_ratio = GetModConfigData("life_drain_ratio"),
@@ -1380,6 +1381,124 @@ STRINGS.NAMES.HCANE_BEARGER      = "H-手杖熊大消耗"
 STRINGS.NAMES.HCANE_ANTLION      = "H-手杖蚁狮坑消耗"
 STRINGS.NAMES.HCANE_GLOMMER      = "H-手杖催熟消耗"
 
+-- ============================================================
+-- ⭐ 6.6.1 一柱擎天（复刻神话书说 monkey_king / mk_jgb / 金冠金甲 的同名技能）
+--   每命中 6 次 → 目标处从天而降光柱；落地瞬间结算一次半径 8 冲击：
+--     ① 敌对可攻击目标 200 伤害（combat:IsValidTarget 判敌对）
+--     ② workable 可干活物【直接 Destroy 完成摧毁】（不是 WorkedBy 推一次工数），
+--        排除捕虫网 ACTIONS.NET（神话书说 mk_jgb_pillar DoDamage 同款口径）
+--     ③ 排除玩家/鬼魂/友方随从/兔子 Abigail 等（神话书说 NO_TAGS 同款）
+--     ④ 同时从 6 个方向生成官方 rocky_snip_fx 刀光，每道对穿身目标 50 伤害
+--        （mk_striker 同款 stimuli 防递归），不用神话书说私有动画资源。
+--   群攻命中同样计数：每个目标独立计数，多次命中可在多处同时触发（孙悟空同款）。
+--   ⚠️ 用户明确：能直接摧毁树木/矿物/建筑，基地附近需注意落点。
+-- ============================================================
+local PILLAR = {
+  HITS_PER_TRIGGER = 6,
+  RADIUS = 8,
+  DAMAGE = 200,
+  STRIKER_DAMAGE = 50, -- mk_phantom_heavy.lua:76 同款口径
+  FALL_TIME = 0.55,    -- 光柱下落时间（落地才结算）
+}
+-- 神话书说 patch263_skillgates.lua 的原版排除表 + 友方随从
+local PILLAR_NO_TAGS = { "player", "playerghost", "abigail", "INLIMBO",
+  "companion", "laozi", "FX", "NOCLICK", "DECOR", "wall" }
+
+local function HcanePillarStrikers(attacker, x, y, z)
+  -- 6 个方向穿身刀光：复用官方 rocky_snip_fx（零新增资产，动画走官方 rocky 库）
+  -- 每道刀光朝向 = 从中心向外辐射（和孙悟空 mk_striker 六向一致）
+  local combat = attacker and attacker.components.combat or nil
+  for i = 0, 5 do
+    local deg = i * 60
+    local theta = deg * DEGREES
+    local fx = SpawnPrefab("rocky_snip_fx")
+    if fx ~= nil then
+      local dist = 2.2
+      fx.Transform:SetPosition(x + math.cos(theta) * dist, y, z - math.sin(theta) * dist)
+      fx.Transform:SetRotation(deg)
+    end
+    -- 每道刀光对该方向约 7 格内的敌对目标造成 50 伤害
+    if combat ~= nil then
+      local ex = x + math.cos(theta) * 3.5
+      local ez = z - math.sin(theta) * 3.5
+      for _, v in ipairs(TheSim:FindEntities(ex, 0, ez, 3.5, { "_combat" }, PILLAR_NO_TAGS)) do
+        if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
+            and combat:IsValidTarget(v) and not v:HasTag("hcane_pillar_struck") then
+          v:AddTag("hcane_pillar_struck") -- 同一目标本次冲击只吃一道刀光（防 6 道叠成 300）
+          v.components.combat:GetAttacked(attacker, PILLAR.STRIKER_DAMAGE, nil, "mk_striker")
+        end
+      end
+    end
+  end
+  -- 下一帧清理临时标签（留给别的 mod 的 onhitotherfn 识别完）
+  TheWorld:DoTaskInTime(0.1, function()
+    for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS + 4, { "hcane_pillar_struck" })) do
+      v:RemoveTag("hcane_pillar_struck")
+    end
+  end)
+end
+
+local function HcanePillarImpact(attacker, x, y, z)
+  local combat = attacker and attacker.components.combat or nil
+  for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS, nil, PILLAR_NO_TAGS)) do
+    if v:IsValid() and v ~= attacker then
+      -- ① 敌对可攻击目标 200 伤害（只认 _combat + 存活 + IsValidTarget）
+      if combat ~= nil and v.components.combat ~= nil and v.components.health ~= nil
+          and not v.components.health:IsDead() and combat:IsValidTarget(v) then
+        v.components.combat:GetAttacked(attacker, PILLAR.DAMAGE, nil, "hcane_monkey_pillar")
+      end
+      -- ② 直接摧毁 workable（捕虫网除外）——官方 Destroy 通道自带掉落+碎裂特效
+      -- ⚠️ 官方 groundpounder.lua:88-90 原版口径：CanBeWorked + action ~= ACTIONS.NET
+      if v:IsValid() and v.components.workable ~= nil and v.components.workable:CanBeWorked()
+          and v.components.workable.action ~= ACTIONS.NET then
+        v.components.workable:Destroy(attacker)
+      end
+    end
+  end
+  -- 落地视觉：官方震荡 + 冲击环 + 手杖粒子（"动画用手杖当前的"= 复用现有粒子 prefab）
+  local puff = SpawnPrefab("groundpound_fx")
+  if puff ~= nil then puff.Transform:SetPosition(x, 0, z) end
+  local ring = SpawnPrefab("groundpoundring_fx")
+  if ring ~= nil then ring.Transform:SetPosition(x, 0, z) end
+  HcanePillarStrikers(attacker, x, y, z)
+end
+
+-- 每次命中计数（挂在目标上，和孙悟空 target.monkey_kinghit 同款）
+local function HcanePillarOnHit(inst, attacker, target)
+  if not config.monkey_pillar or not inst.all_active then return end
+  if target == nil or not target:IsValid() then return end
+  if attacker == nil or not attacker:IsValid() then return end
+  target.hcane_pillar_hit = (target.hcane_pillar_hit or 0) + 1
+  if target.hcane_pillar_hit < PILLAR.HITS_PER_TRIGGER then return end
+  target.hcane_pillar_hit = 0
+
+  local x, y, z = target.Transform:GetWorldPosition()
+  -- 从天而降的柱体视觉：高处生成粒子，逐帧下移；落地才结算伤害/摧毁
+  local fx_name = (config.fx_particle_type == "shadow") and "cane_shadow_fx"
+    or (config.fx_particle_type == "none") and "cane_hh_fx" or "cane_hh_fx"
+  local fx = SpawnPrefab(fx_name)
+  local STEP = 0.055
+  local steps = math.max(1, math.floor(PILLAR.FALL_TIME / STEP))
+  local height = 11
+  if fx ~= nil then
+    fx.Transform:SetPosition(x, y + height, z)
+    for i = 1, steps do
+      inst:DoTaskInTime(STEP * i, function()
+        if fx:IsValid() then
+          fx.Transform:SetPosition(x, y + height * (1 - i / steps), z)
+        end
+      end)
+    end
+    inst:DoTaskInTime(PILLAR.FALL_TIME + 0.05, function()
+      if fx:IsValid() then fx:Remove() end
+    end)
+  end
+  inst:DoTaskInTime(PILLAR.FALL_TIME, function()
+    if not attacker:IsValid() then return end
+    HcanePillarImpact(attacker, x, y, z)
+  end)
+end
+
 -- 修改步行手杖属性
 AddPrefabPostInit("cane", function(inst)
   -- ⭐ 5.6.26：每把手杖独立记忆「激活宝石 + 总开关」——netvar 挂在 cane 自身。
@@ -1711,6 +1830,8 @@ AddPrefabPostInit("cane", function(inst)
             if PILLOW_KNOCKBACK.enabled and inst.all_active then
               DoPillowKnockback(attacker, ent)
             end
+            -- ⭐ 6.6.1：群攻命中同样计入一柱擎天（每个目标独立计数→多处触发）
+            HcanePillarOnHit(inst, attacker, ent)
             -- 群攻目标也闪一下
             if config.hit_flicker then
               SendHitFlicker(ent)
@@ -1737,6 +1858,9 @@ AddPrefabPostInit("cane", function(inst)
       if PILLOW_KNOCKBACK.enabled and inst.all_active then
         DoPillowKnockback(attacker, target)
       end
+
+      -- ⭐ 6.6.1：主目标计入一柱擎天（第 6 次命中落柱 + 六向刀光）
+      HcanePillarOnHit(inst, attacker, target)
 
       -- 6. 受击闪烁：只要命中就闪，和伤害无关、也不需要目标能被击退
       --    （蜘蛛巢、建筑、有伤害的攻击都会走这里）
