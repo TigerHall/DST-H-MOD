@@ -622,6 +622,69 @@ local function HcaneIceFreezeOnAttack(inst, attacker, target)
   end
 end
 
+-- 前置声明：越战越强模块定义在下方，冰刺补伤函数在此处就要引用它
+local HcaneRampageBonus
+-- ⭐ 6.7.28：击杀特效按坐标放的版本（定义在下方）——冰刺/黄刀光/刀光/落柱的
+--   直接 GetAttacked 都不走 weapon.onattack，需要在伤害点就地判定击杀。
+local HcanePillarKillBurstAt
+
+-- ============================================================
+-- 蓝宝石「冰刺囚牢」（6.7.22）：在目标周围环形召唤官方 sharkboi_icespike。
+-- 官方冰刺自带 spikeN_pre → spikeN 的「从地面冒出」动画（groundspike + 冰形态），
+-- 与 spider_moon 地刺同款观感；官方自带毁 workable/摘植物/击退，但不打血量，
+-- 6.7.23 起额外补范围伤害并叠加越战越强。
+-- 6 根环绕，0.4s 节流——群攻与主目标共享一次，避免高攻速刷屏。
+-- ============================================================
+local ICE_SPIKE_COUNT  = 6
+local ICE_SPIKE_RADIUS = 2.2
+local ICE_SPIKE_CD     = 0.4
+-- 6.7.23：官方 sharkboi_icespike 只毁 workable/摘植物/击退玩家，**不打血量**，
+--   所以额外补一次范围伤害并叠加越战越强；每个目标整轮冰刺只吃一次。
+local ICE_SPIKE_DAMAGE     = 30
+local ICE_SPIKE_HIT_RADIUS = 1.3 -- 官方 RADIUS .8 + DAMAGE_RADIUS_PADDING .5
+local ICE_SPIKE_NO_TAGS    = { "player", "playerghost", "companion", "INLIMBO", "FX", "NOCLICK", "wall" }
+local function HcaneBlueIceSpikesOnAttack(inst, attacker, target)
+  if not GEM_ENABLED or inst._hcane_active_gem ~= "blue" then return end
+  if target == nil or not target:IsValid() then return end
+  if inst._hcane_icespike_cd then return end
+  inst._hcane_icespike_cd = true
+  inst:DoTaskInTime(ICE_SPIKE_CD, function() inst._hcane_icespike_cd = nil end)
+
+  local tx, ty, tz = target.Transform:GetWorldPosition()
+  local phase = math.random() * math.pi * 2 -- 每轮起点随机，不一成不变
+  local bonus = HcaneRampageBonus(inst) -- 触发瞬间读一次固定，扫掠途中不重读
+  local struck = {} -- 本轮 6 根冰刺共享去重
+  for i = 0, ICE_SPIKE_COUNT - 1 do
+    local theta = phase + (i / ICE_SPIKE_COUNT) * 2 * math.pi
+    local sx = tx + math.cos(theta) * ICE_SPIKE_RADIUS
+    local sz = tz - math.sin(theta) * ICE_SPIKE_RADIUS
+    if TheWorld.Map:IsPassableAtPoint(sx, 0, sz) then
+      local spike = SpawnPrefab("sharkboi_icespike")
+      if spike ~= nil then
+        spike.Transform:SetPosition(sx, 0, sz)
+        spike.Transform:SetRotation(math.random() * 360)
+      end
+      -- 冰刺出土后补伤（挂在手杖上，冰刺被提前敲掉也照样结算）
+      inst:DoTaskInTime(0.15, function()
+        if attacker == nil or not attacker:IsValid() then return end
+        local combat = attacker.components.combat
+        if combat == nil then return end
+        for _, v in ipairs(TheSim:FindEntities(sx, 0, sz, ICE_SPIKE_HIT_RADIUS, { "_combat" }, ICE_SPIKE_NO_TAGS)) do
+          if v:IsValid() and not struck[v] and v.components.health ~= nil
+              and not v.components.health:IsDead() and combat:IsValidTarget(v) then
+            struck[v] = true
+            -- 6.7.28：冰刺补伤击杀也放汇聚特效（伤害前留坐标）
+            local kx, ky, kz = v.Transform:GetWorldPosition()
+            local vhealth = v.components.health
+            v.components.combat:GetAttacked(attacker, ICE_SPIKE_DAMAGE + bonus, nil, "hcane_icespike")
+            if vhealth:IsDead() and v:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
+          end
+        end
+      end)
+    end
+  end
+end
+
 -- ============================================================
 -- ⭐ 6.7.11 通用「越战越强」：武器本体 + 橙沙刺/绿藤蔓/黄刀光/紫落雷共用同一加成。
 --   每次命中由武器 onattack 调一次 HcaneRampageTick（66% 概率 +1~16，无上限）；
@@ -653,7 +716,7 @@ local function HcaneRampageTick(inst)
   end
   return inst.extra_damage
 end
-local function HcaneRampageBonus(inst)
+HcaneRampageBonus = function(inst)
   if inst == nil then return 0 end
   return inst.extra_damage or 0
 end
@@ -703,7 +766,11 @@ local function HcanePurpleLightningOnAttack(inst, attacker, target)
         for _, v in ipairs(TheSim:FindEntities(pos.x, 0, pos.z, 2, { "_combat" }, LIGHTNING_NO_TAGS)) do
           if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
               and attacker_combat:IsValidTarget(v) then
+            -- 6.7.28：落雷补伤击杀也放汇聚特效（伤害前留坐标）
+            local kx, ky, kz = v.Transform:GetWorldPosition()
+            local vhealth = v.components.health
             v.components.combat:GetAttacked(attacker, rampage_bonus, nil, "hcane_lightning_rampage")
+            if vhealth:IsDead() and v:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
           end
         end
       end
@@ -816,7 +883,12 @@ local function HcaneYellowGestaltOnAttack(inst, attacker, target)
   if target.components.combat ~= nil and target.components.health ~= nil
       and not target.components.health:IsDead() then
     local base = TUNING.ALTERGUARDIANHAT_GESTALT_DAMAGE or 42
+    -- 6.7.28：黄宝石刀光击杀也放汇聚特效（伤害前留坐标）
+    local kx, ky, kz = target.Transform:GetWorldPosition()
+    local vhealth = target.components.health
     target.components.combat:GetAttacked(doer, base + HcaneRampageBonus(inst), nil, "hcane_yellow_slash")
+    -- 6.7.31：只对 epic boss 放击杀特效（藤蔓/沙堆等召唤物不算）
+    if vhealth:IsDead() and target:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
   end
 end
 
@@ -836,6 +908,7 @@ local function HcanePrisonCleanup(target, state)
   state.cleaned = true
   if target._hcane_prison == state then target._hcane_prison = nil end
   if state.task ~= nil then state.task:Cancel(); state.task = nil end
+  if state.damage_task ~= nil then state.damage_task:Cancel(); state.damage_task = nil end
   if target:IsValid() and state.loco ~= nil then
     state.loco:RemoveExternalSpeedMultiplier(target, PRISON_SPEED_KEY)
   end
@@ -928,12 +1001,20 @@ local function HcaneGreenIvySnareOnAttack(inst, attacker, target)
     if target.Physics ~= nil then target.Physics:SetVel(0, 0, 0) end
   end)
 
-  -- 一次性伤害 + snared 事件（官方 dosnaredamage 同款；伤害走通用越战越强加成）
-  inst:DoTaskInTime(0.25, function()
+  -- ⭐ 6.7.31：持续攻击——藤蔓存在期间每 1 秒重复一次官方 dosnaredamage，
+  --   和刚唤出那一下完全一样（伤害 + snared 定身事件 + 越战越强加成）。
+  --   官方 weed_defs 只在 0.25s 打一次，这里改成周期；任一藤蔓死亡由 cleanup 取消任务。
+  local PRISON_ATTACK_INTERVAL = 1.0
+  local function prison_attack()
     if state.cleaned or not target:IsValid() or target.components.health == nil
         or target.components.health:IsDead() or target.components.combat == nil then return end
     target.components.combat:GetAttacked(inst, TUNING.WEED_IVY_SNARE_DAMAGE + HcaneRampageBonus(inst))
     target:PushEvent("snared", { attacker = inst, announce = "ANNOUNCE_SNARED_IVY" })
+  end
+  inst:DoTaskInTime(0.25, function()
+    prison_attack()
+    if state.cleaned then return end
+    state.damage_task = TheWorld:DoPeriodicTask(PRISON_ATTACK_INTERVAL, prison_attack)
   end)
 end
 
@@ -1521,6 +1602,8 @@ PrefabFiles                      = {
   "cane_pillar_hh_fx",
   "cane_pillar_shadow_fx",
   "cane_pillar_bloom_fx",
+  "cane_kill_pillar_fx",
+  "cane_kill_star_fx",
   "hcane_pillar_slash_fx",
   "hcane_yellow_slash_fx",
   "hcane_gem_projectile",
@@ -1625,7 +1708,11 @@ local function HcanePillarStrikers(inst, attacker, x, y, z)
         if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
             and bloom_combat:IsValidTarget(v) and not v:HasTag("hcane_bloom_struck") then
           v:AddTag("hcane_bloom_struck")
+          -- 6.7.28：伤害前先留坐标，死亡后实体可能被移除，拿不到 Transform
+          local kx, ky, kz = v.Transform:GetWorldPosition()
+          local vhealth = v.components.health
           v.components.combat:GetAttacked(attacker, PILLAR.BLOOM_DAMAGE + bloom_bonus, nil, "hcane_bloom_star")
+          if vhealth:IsDead() and v:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
         end
       end
     end
@@ -1660,8 +1747,12 @@ local function HcanePillarStrikers(inst, attacker, x, y, z)
         if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
             and combat:IsValidTarget(v) and not v:HasTag("hcane_pillar_struck") then
           v:AddTag("hcane_pillar_struck")
+          -- 6.7.28：刀光击杀同样放汇聚特效（伤害前留坐标，避免目标死亡后被移除）
+          local kx, ky, kz = v.Transform:GetWorldPosition()
+          local vhealth = v.components.health
           -- 6.7.14：刀光同样吃越战越强（只读 Bonus，不再 Tick 否则涨速翻倍）
           v.components.combat:GetAttacked(attacker, PILLAR.STRIKER_DAMAGE + HcaneRampageBonus(inst), nil, "mk_striker")
+          if vhealth:IsDead() and v:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
         end
       end
     end
@@ -1682,8 +1773,12 @@ local function HcanePillarImpact(inst, attacker, x, y, z)
       -- ① 敌对可攻击目标 160 伤害（只认 _combat + 存活 + IsValidTarget）
       if combat ~= nil and v.components.combat ~= nil and v.components.health ~= nil
           and not v.components.health:IsDead() and combat:IsValidTarget(v) then
+        -- 6.7.28：落柱主伤害击杀也放汇聚特效（伤害前留坐标）
+        local kx, ky, kz = v.Transform:GetWorldPosition()
+        local vhealth = v.components.health
         -- 6.7.15：主伤害同样叠加越战越强（只读 Bonus）
         v.components.combat:GetAttacked(attacker, PILLAR.DAMAGE + HcaneRampageBonus(inst), nil, "hcane_monkey_pillar")
+        if vhealth:IsDead() and v:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
       end
       -- ② 直接摧毁 workable（捕虫网除外）——官方 Destroy 通道自带掉落+碎裂特效
       -- ⚠️ 官方 groundpounder.lua:88-90 原版口径：CanBeWorked + action ~= ACTIONS.NET
@@ -1759,6 +1854,67 @@ local function HcanePillarOnHit(inst, attacker, target)
     if not attacker:IsValid() then return end
     HcanePillarImpact(inst, attacker, x, y, z)
   end)
+end
+
+-- ============================================================
+-- ⭐ 6.7.34 击杀特效：陨石加速坠下 → 落地爆闪冲击波 → 小星星涟漪四散
+--   6.7.32/33 是匀速下落 + 单颗大星星，用户反馈「没有陨石坠下的力量感」：
+--   本版三处加强——① 下落用 p^2 缓入（重力加速，越落越快）
+--   ② 预制体加上升火花拖尾 + 落地 12 向径向爆闪
+--   ③ 下落 0.4→0.7s、涟漪 1.2→1.5s，整体更久更明显。
+--   只做视觉，不重复结算伤害/摧毁/灭火。
+--   判定沿用服务端权威：官方 combat.lua:680 扣血后立刻 PushEvent("killed")，
+--   weapon.onattack 在 GetAttacked_Internal(1218) 之后才执行。
+--   0.25s 节流 + epic 门禁（6.7.31），避免连续击杀刷屏。
+-- ============================================================
+local KILLBURST_CD = 0.25
+local KILL_STAR_HEIGHT = 11       -- 起点高度，与普通落柱一致
+local KILL_STAR_FALL_TIME = 0.7   -- ⚠️ 必须与 cane_kill_star_fx.lua 的 FALL_TIME 同步
+local KILL_STAR_RIPPLE_TIME = 1.5 -- ⚠️ 必须与 prefab RIPPLE_TIME 同步
+local KILL_STAR_RIPPLE_LIFE = 1.0 -- ⚠️ 必须与 prefab RIPPLE_LIFETIME 同步
+-- ⭐ 6.7.28：按坐标放特效——不依赖目标实体是否还在（死亡瞬间被移除的小怪也能亮）
+HcanePillarKillBurstAt = function(inst, x, y, z)
+  if not config.monkey_pillar then return end
+  if inst._hcane_killburst_cd then return end
+  inst._hcane_killburst_cd = true
+  inst:DoTaskInTime(KILLBURST_CD, function() inst._hcane_killburst_cd = nil end)
+
+  local fx = SpawnPrefab("cane_kill_star_fx")
+  if fx == nil then return end
+  fx.Transform:SetPosition(x, y + KILL_STAR_HEIGHT, z)
+
+  local steps = 22
+  local step_time = KILL_STAR_FALL_TIME / steps
+  for k = 1, steps do
+    local p = k / steps
+    -- 重力加速：p^2 缓入——前半段慢慢蓄势，后半段急速砸下（陨石力量感）
+    local ny = y + KILL_STAR_HEIGHT * (1 - p * p)
+    inst:DoTaskInTime(step_time * k, function()
+      if fx:IsValid() then
+        fx.Transform:SetPosition(x, ny, z)
+      end
+    end)
+  end
+  -- 涟漪全部散完 + 粒子寿命结束再回收（与 prefab 时长对齐）
+  inst:DoTaskInTime(KILL_STAR_FALL_TIME + KILL_STAR_RIPPLE_TIME
+      + KILL_STAR_RIPPLE_LIFE, function()
+    if fx:IsValid() then fx:Remove() end
+  end)
+end
+
+-- ⭐ 6.7.28：按目标判定版本——普攻/群攻路径（weapon.onattack）沿用。
+--   目标若在 onattack 时已失效，改由伤害点在 GetAttacked 前留坐标直接调 At 版本。
+local function HcanePillarKillBurst(inst, attacker, target)
+  if target == nil or target.components == nil then return end
+  -- 6.7.31：只对 epic boss 放特效——召唤物/小怪击杀不刷屏
+  if not target:HasTag("epic") then return end
+  local health = target.components.health
+  if health == nil or not health:IsDead() then return end
+  -- 6.7.28：目标被击杀后可能已从 sim 移除（IsValid=false），但 Transform 往往仍可读。
+  --   用 pcall 兜底读坐标，读不到才放弃——这正是「普通攻击有时没特效」的根因之一。
+  local ok, x, y, z = pcall(function() return target.Transform:GetWorldPosition() end)
+  if not ok or x == nil then return end
+  HcanePillarKillBurstAt(inst, x, y, z)
 end
 
 -- 修改步行手杖属性
@@ -2063,6 +2219,8 @@ AddPrefabPostInit("cane", function(inst)
               end
             end
 
+            -- 蓝法杖：群攻目标周围同样环形冒冰刺（6.7.22，0.4s 节流共享）
+            HcaneBlueIceSpikesOnAttack(inst, attacker, ent)
             -- 橙法杖：群攻目标脚下同样冒沙刺（无冷却，每次命中即召唤）
             HcaneOrangeSandspikeOnAttack(inst, ent)
             -- 绿法杖：群攻目标同样铺环形藤蔓（每目标最多一层，重复命中不叠加）
@@ -2077,6 +2235,8 @@ AddPrefabPostInit("cane", function(inst)
             end
             -- ⭐ 6.6.1：群攻命中同样计入一柱擎天（每个目标独立计数→多处触发）
             HcanePillarOnHit(inst, attacker, ent)
+            -- ⭐ 6.7.26：群攻击杀同样触发汇聚落柱（0.25s 节流，只亮一次）
+            HcanePillarKillBurst(inst, attacker, ent)
             -- 群攻目标也闪一下
             if config.hit_flicker then
               SendHitFlicker(ent)
@@ -2089,6 +2249,8 @@ AddPrefabPostInit("cane", function(inst)
       --    ⚠️ 不再保留扫描15格的简化点燃分支：两套并存会重复播放音效、重复 AddColdness(16,16)。
       HcaneFireIgniteOnAttack(inst, attacker, target)
       HcaneIceFreezeOnAttack(inst, attacker, target)
+      -- 蓝法杖：目标周围一圈 sharkboi_icespike 冰刺（6.7.22）
+      HcaneBlueIceSpikesOnAttack(inst, attacker, target)
       -- 紫法杖：仿 book_brimstone 在目标周围召唤闪电（内部判 active_gem + 1.5s 冷却）
       HcanePurpleLightningOnAttack(inst, attacker, target)
       -- 橙法杖：目标脚下冒沙刺（官方蚁狮同款 sandspike_tall/med/short）
@@ -2108,6 +2270,8 @@ AddPrefabPostInit("cane", function(inst)
 
       -- ⭐ 6.6.1：主目标计入一柱擎天（第 6 次命中落柱 + 六向刀光）
       HcanePillarOnHit(inst, attacker, target)
+      -- ⭐ 6.7.26：击杀目标 → 5 方向光柱斜射汇聚（跟随 monkey_pillar 开关）
+      HcanePillarKillBurst(inst, attacker, target)
 
       -- 6. 受击闪烁：只要命中就闪，和伤害无关、也不需要目标能被击退
       --    （蜘蛛巢、建筑、有伤害的攻击都会走这里）
@@ -2321,6 +2485,25 @@ AddPrefabPostInit("cane", function(inst)
   local AUTO_FARM_INTERVAL = 0.6 -- 自动耕地检测间隔（可根据需求调整）
   local auto_farm_task = nil     -- 自动耕地定时任务句柄
 
+  -- 6.7.23：官方 CanTillSoilAtPoint 内部用文件局部的 TILLSOIL_IGNORE_TAGS（外部改不到），
+  --   复刻同一判定（含 IsFarmableSoilAtPoint + IsDeployPointClear），补进伙伴相关 tag。
+  -- 6.7.25：companion 是所有「跟随玩家的伙伴」的统一 tag（切斯特/格罗姆/友好果蝇/伯尼/Woby/小鸟等），
+  --   补这一个就全不挡耕地，不再逐个列具体 prefab。
+  --   普通鸟 crow/robin/pigeon/seagull 不带 companion，只有 bird，故单独补 bird。
+  --   tallbird 是敌对生物、不带 bird，故意保留挡耕地。
+  -- 6.7.27：stafflight / staffcoldlight（黄光杖/极光球）由官方 stafflight.lua 生成，
+  --   统一带 staffstar tag（stafflight=heatstar、staffcoldlight=coldstar，非 FX 版有 physics radius .5），
+  --   不ignore就会挡耕地；补 staffstar 一并覆盖 staffcoldlightfx / emberlight。
+  local TILL_CUSTOM_IGNORE_TAGS = {
+    "NOBLOCK", "player", "FX", "INLIMBO", "DECOR", "walkableplatform",
+    "walkableperipheral", "isdead", "soil", "merm", "companion", "bird", "staffstar",
+  }
+  local function CanTillSoilCustom(x, z)
+    return TheWorld.Map:IsFarmableSoilAtPoint(x, 0, z)
+      and TheWorld.Map:IsDeployPointClear(Vector3(x, 0, z), nil, GetFarmTillSpacing(),
+            nil, nil, nil, TILL_CUSTOM_IGNORE_TAGS)
+  end
+
   -- 自动耕地核心执行函数
   local function DoAreaFarm()
     -- 获取物品所有者（玩家）
@@ -2358,7 +2541,7 @@ AddPrefabPostInit("cane", function(inst)
         for _, v in pairs(MAP_3x3) do
           local nx = v[1] + cx
           local nz = v[2] + cz
-          if TheWorld.Map:CanTillSoilAtPoint(nx, 0, nz, false) then
+          if CanTillSoilCustom(nx, nz) then
             TheWorld.Map:CollapseSoilAtPoint(nx, 0, nz)
             SpawnPrefab("farm_soil").Transform:SetPosition(nx, 0, nz)
           end
@@ -3872,8 +4055,9 @@ AddPrefabPostInit("cane", function(inst)
           end
         end
 
-        -- 播放催熟特效（仿勋章植物图鉴的 book_fx 书页粒子，替换原 vault_portal_fx）
-        local fx = SpawnPrefab("book_fx")
+        -- 6.7.29：催熟特效复用星光散开（cane_pillar_bloom_fx，6 瓣彩色星光绽放），
+        --   替换原 book_fx 书页粒子；读书声效保留。
+        local fx = SpawnPrefab("cane_pillar_bloom_fx")
         if fx then
           local px, py, pz = owner.Transform:GetWorldPosition()
           fx.Transform:SetPosition(px, py, pz)
