@@ -623,6 +623,42 @@ local function HcaneIceFreezeOnAttack(inst, attacker, target)
 end
 
 -- ============================================================
+-- ⭐ 6.7.11 通用「越战越强」：武器本体 + 橙沙刺/绿藤蔓/黄刀光/紫落雷共用同一加成。
+--   每次命中由武器 onattack 调一次 HcaneRampageTick（66% 概率 +1~16，无上限）；
+--   召唤物只读 HcaneRampageBonus 叠加到自身伤害，不重复累加（否则涨速翻倍）。
+--   ⚠️ 加成本身恒生效（召唤物永远吃得到）；「越战越强」配置项只控制手杖本体
+--      是否跟着涨，关闭时召唤物照样叠加。
+--   66s 未攻击 → 归零并恢复武器基础伤害。
+-- ============================================================
+local RAMPAGE_IDLE = 66
+local RAMPAGE_CHANCE = 0.16 -- 6.7.18：改回 16%（6.7.11 曾调到 66%）
+local RAMPAGE_MIN = 1
+local RAMPAGE_MAX = 16
+local function HcaneRampageReset(inst)
+  inst.extra_damage = 0
+  inst.combat_timer = nil
+  if inst.components.weapon ~= nil and inst._damage_mult ~= nil then
+    inst.components.weapon:SetDamage(config.damage * inst._damage_mult)
+  end
+  if inst.components.planardamage ~= nil and inst._planardamage_mult ~= nil then
+    inst.components.planardamage:SetBaseDamage(config.planardamage * inst._planardamage_mult)
+  end
+end
+local function HcaneRampageTick(inst)
+  inst.extra_damage = inst.extra_damage or 0
+  if inst.combat_timer ~= nil then inst.combat_timer:Cancel() end
+  inst.combat_timer = inst:DoTaskInTime(RAMPAGE_IDLE, function() HcaneRampageReset(inst) end)
+  if math.random() < RAMPAGE_CHANCE then
+    inst.extra_damage = inst.extra_damage + math.random(RAMPAGE_MIN, RAMPAGE_MAX) -- 无上限
+  end
+  return inst.extra_damage
+end
+local function HcaneRampageBonus(inst)
+  if inst == nil then return 0 end
+  return inst.extra_damage or 0
+end
+
+-- ============================================================
 -- 紫宝石「闪电」——官方 book_brimstone 召唤闪电（books.lua:348-380）
 -- 普攻命中时在目标周围环形落雷：TheWorld:PushEvent("ms_sendlightningstrike", pos)，
 -- 官方 weather.lua 会找落点 40 内最近实体重定向、造成伤害+点燃可燃物（componentutil.lua:1065）。
@@ -644,6 +680,12 @@ local function HcanePurpleLightningOnAttack(inst, attacker, target)
 
   local pt = target:GetPosition()
   local num_lightnings = 7
+  -- ⭐ 6.7.8：官方落雷伤害固定（TUNING.LIGHTNING_DAMAGE=10），无法直接改天气 prefab；
+  --   改为每道落雷对落点附近敌对目标额外补一次「越战越强」加成伤害。
+  local rampage_bonus = HcaneRampageBonus(inst)
+  local attacker_combat = attacker.components.combat
+  -- 落雷补伤排除表（PILLAR_NO_TAGS 定义在下方，此处 local 尚未生效，故内联）
+  local LIGHTNING_NO_TAGS = { "player", "playerghost", "abigail", "INLIMBO", "companion", "FX", "NOCLICK", "wall" }
   attacker:StartThread(function()
     for k = 0, num_lightnings do
       if not attacker:IsValid() then break end
@@ -656,6 +698,15 @@ local function HcanePurpleLightningOnAttack(inst, attacker, target)
       if preventburning then attacker.components.burnable.burning = true end
       TheWorld:PushEvent("ms_sendlightningstrike", pos)
       if preventburning then attacker.components.burnable.burning = false end
+      -- 叠加越战越强：落点 2 格内敌对目标补 bonus（排除玩家/墙/装饰，防重复用 stimuli）
+      if rampage_bonus > 0 and attacker_combat ~= nil then
+        for _, v in ipairs(TheSim:FindEntities(pos.x, 0, pos.z, 2, { "_combat" }, LIGHTNING_NO_TAGS)) do
+          if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
+              and attacker_combat:IsValidTarget(v) then
+            v.components.combat:GetAttacked(attacker, rampage_bonus, nil, "hcane_lightning_rampage")
+          end
+        end
+      end
       GLOBAL.Sleep(0.08 + math.random() * 0.12)
     end
   end)
@@ -706,10 +757,19 @@ local function HcaneCanSpawnSpikeAt(pos, radius)
   return true
 end
 
-local function HcaneSpawnSandspikeAt(pos)
+local function HcaneSpawnSandspikeAt(pos, bonus)
   for _, spike in ipairs(HCANE_SPIKE_SIZES) do
     if HcaneCanSpawnSpikeAt(pos, spike.radius) then
-      SpawnPrefab("sandspike_" .. spike.name).Transform:SetPosition(pos:Get())
+      local ent = SpawnPrefab("sandspike_" .. spike.name)
+      if ent ~= nil then
+        ent.Transform:SetPosition(pos:Get())
+        -- ⭐ 6.7.8 越战越强叠加：官方短/中/高伤害 100/150/200 + 当前加成
+        if ent.components.combat ~= nil and bonus ~= nil and bonus > 0 then
+          local base = TUNING.SANDSPIKE and TUNING.SANDSPIKE.DAMAGE
+              and TUNING.SANDSPIKE.DAMAGE[string.upper(spike.name)] or 10
+          ent.components.combat:SetDefaultDamage(base + bonus)
+        end
+      end
       return
     end
   end
@@ -719,54 +779,160 @@ local function HcaneOrangeSandspikeOnAttack(inst, target)
   if not GEM_ENABLED or inst._hcane_active_gem ~= "orange" then return end
   if target == nil or not target:IsValid() then return end
   -- 6.5.2：每次命中都召唤，无冷却；官方 CanSpawnSpikeAt 会避让同点已有突刺
-  HcaneSpawnSandspikeAt(target:GetPosition())
+  -- ⭐ 6.7.8：沙刺伤害叠加通用越战越强加成（只读，不重复累加）
+  HcaneSpawnSandspikeAt(target:GetPosition(), HcaneRampageBonus(inst))
 end
 
 -- ============================================================
--- 绿宝石「缠绕」——照抄官方 weed_ivy 的 ivy_snare 生成（weed_defs.lua:198-255）：
--- 目标周围铺 6 根（大型 12 根），0.25s 后一次伤害 + "snared" 事件触发 startle 定身。
--- 6.5.4：每个目标独立生成，像沙刺一样不维护列表。官方 ivy_snare 自带
--- validate_task（目标死亡/离开自动 KillOff，persists=false），无需手动清场。
+-- 黄宝石「白色小刀光切过」（6.7.19）：完全去掉官方 alterguardianhat_projectile 虚影。
+-- 纯视觉刀光 = 官方 rocky_boss 的 snip_line_fx（缩小/纯白/弹道高度/随机角度）；伤害在服务端生成时
+-- 直接对目标 GetAttacked（基础 = 官方虚影口径 ALTERGUARDIANHAT_GESTALT_DAMAGE + 越战越强 Bonus）。
+-- 0.16s 节流避免高攻速刷屏；排除建筑/墙/气球等无关目标。
+-- 函数名保留，两处调用点（主目标 / 群攻）无需改动。
 -- ============================================================
+local YELLOW_GESTALT_CD = 0.16
+local function HcaneYellowGestaltOnAttack(inst, attacker, target)
+  if not GEM_ENABLED or inst._hcane_active_gem ~= "yellow" then return end
+  if target == nil or not target:IsValid() then return end
+  if target:HasAnyTag("structure", "wall", "balloon", "smashable", "deck_of_cards", "companion") then return end
+  if inst._hcane_gestalt_cd then return end
+  inst._hcane_gestalt_cd = true
+  inst:DoTaskInTime(YELLOW_GESTALT_CD, function() inst._hcane_gestalt_cd = nil end)
+
+  local doer = (attacker ~= nil and attacker:IsValid() and attacker)
+             or (inst.components.inventoryitem and inst.components.inventoryitem:GetGrandOwner()) or nil
+  if doer == nil or not doer:IsValid() then return end
+
+  local tx, ty, tz = target.Transform:GetWorldPosition()
+  local slash = SpawnPrefab("hcane_yellow_slash_fx")
+  if slash ~= nil then
+    -- 6.7.19：抬到 staff_projectile 弹道的视觉高度（弹道实体在地面，动画中心约 1.3 格）
+    slash.Transform:SetPosition(tx, ty + 1.3, tz)
+    -- 6.7.19：角度完全随机，不再固定朝攻击者方向
+    slash.Transform:SetRotation(math.random() * 360)
+  end
+
+  -- 伤害独立结算：刀光是纯 FX 无 combat，直接打目标（只读 Bonus，不重复 Tick）
+  if target.components.combat ~= nil and target.components.health ~= nil
+      and not target.components.health:IsDead() then
+    local base = TUNING.ALTERGUARDIANHAT_GESTALT_DAMAGE or 42
+    target.components.combat:GetAttacked(doer, base + HcaneRampageBonus(inst), nil, "hcane_yellow_slash")
+  end
+end
+
+-- ============================================================
+-- 绿宝石「藤蔓囚牢」v6.7.8：回归官方 ivy_snare 生命周期 —— 定身由藤蔓存活驱动。
+--   ① 视觉/攻击：目标脚下 6/12 根 ivy_snare 环形铺设，每根自带 combat(10伤害)+hostile，
+--      会尝试攻击目标；被火烧/被打掉会 death → 官方 onsnaredeath 同款清理。
+--   ② 控制绑定藤蔓：任一藤蔓死亡即 KillOff 整圈 + 解除定身（清 _hcane_prison），
+--      下次攻击重新生成新一圈 —— 不再用固定 6s 到期。
+--   ③ 固定空中目标：locomotor 速度倍率 0 + 每帧 StopMoving/SetVel(0,0,0) 钉住，
+--      覆盖飞行 SG；无 freezable，无冰雕视觉。
+-- ============================================================
+local PRISON_SPEED_KEY = "hcane_shadow_prison"
+
+local function HcanePrisonCleanup(target, state)
+  if state.cleaned then return end
+  state.cleaned = true
+  if target._hcane_prison == state then target._hcane_prison = nil end
+  if state.task ~= nil then state.task:Cancel(); state.task = nil end
+  if target:IsValid() and state.loco ~= nil then
+    state.loco:RemoveExternalSpeedMultiplier(target, PRISON_SPEED_KEY)
+  end
+  -- 官方 KillOffSnares 同款：owner 置空再 KillOff，避免死藤蔓回调二次触发
+  for _, snare in ipairs(state.snares) do
+    if snare:IsValid() then
+      snare.owner = nil
+      if snare.KillOff ~= nil then snare:KillOff() end
+    end
+  end
+end
+
+-- 官方 weed_defs:191 onsnaredeath 同款：任一藤蔓死 → 整圈清 + 解除定身
+local function HcanePrisonOnSnareDeath(target, state)
+  HcanePrisonCleanup(target, state)
+end
+
 local function HcaneGreenIvySnareOnAttack(inst, attacker, target)
   if not GEM_ENABLED or inst._hcane_active_gem ~= "green" then return end
   if target == nil or not target:IsValid() then return end
   local health = target.components.health
   if health == nil or health:IsDead() then return end
 
+  -- 一个目标同时只存在一圈：重复命中直接跳过（武器伤害本身已结算，不重复补刀）
+  local existing = target._hcane_prison
+  if existing ~= nil and not existing.cleaned then return end
+
+  local state = { cleaned = false, snares = {} }
+  target._hcane_prison = state
+  target:ListenForEvent("onremove", function() HcanePrisonCleanup(target, state) end)
+
   local x, _, z = target.Transform:GetWorldPosition()
+  local map = TheWorld.Map
+  local function passable(tx, tz)
+    return map:IsPassableAtPoint(tx, 0, tz, false, true)
+      and not map:IsPointNearHole(GLOBAL.Vector3(tx, 0, tz))
+  end
+
+  -- 官方 weed_defs.lua:205 SpawnSnare 同款环形铺设：普通 6 根 / 大型 12 根
   local islarge = target:HasTag("largecreature")
   local radius = target:GetPhysicsRadius(0) + (islarge and 1.4 or 0.4)
   local num = islarge and 12 or 6
   local dtheta = TWOPI / num
-  local map = TheWorld.Map
-  local spawned_count = 0
   local delaytoggle = 0
-
+  local function spawn_one(sx, sz, delay)
+    local snare = SpawnPrefab("ivy_snare")
+    if snare == nil then return end
+    snare.Transform:SetPosition(sx, 0, sz)
+    snare.owner = inst
+    snare.target = target
+    -- 飞行目标有高度，但 IsNear 只看 XZ，8 足够覆盖环绕半径
+    snare.target_max_dist = radius + 1.0
+    -- ⭐ 官方 onsnaredeath：藤蔓被烧/被打死 → 整圈清 + 解除定身
+    snare:ListenForEvent("death", function() HcanePrisonOnSnareDeath(target, state) end)
+    snare:RestartSnare(delay)
+    state.snares[#state.snares + 1] = snare
+  end
   for theta = math.random() * dtheta, TWOPI, dtheta do
     local sx = x + radius * math.cos(theta)
     local sz = z + radius * math.sin(theta)
-    if map:IsPassableAtPoint(sx, 0, sz, false, true)
-        and not map:IsPointNearHole(GLOBAL.Vector3(sx, 0, sz)) then
-      local snare = SpawnPrefab("ivy_snare")
-      if snare ~= nil then
-        snare.Transform:SetPosition(sx, 0, sz)
-        local delay = delaytoggle == 0 and 0 or 0.2 + delaytoggle * math.random() * 0.2
-        delaytoggle = delaytoggle == 1 and -1 or 1
-        snare.owner = inst
-        snare.target = target
-        snare.target_max_dist = radius + 1.0
-        snare:RestartSnare(delay)
-        spawned_count = spawned_count + 1
+    if passable(sx, sz) then
+      local delay = delaytoggle == 0 and 0 or 0.2 + delaytoggle * math.random() * 0.2
+      delaytoggle = delaytoggle == 1 and -1 or 1
+      spawn_one(sx, sz, delay)
+    end
+  end
+
+  -- 脚下完全不可放置（船/洞边）时至少放一株，保证有控制反馈
+  if #state.snares == 0 then
+    for _, off in ipairs({ {1.2,0}, {-1.2,0}, {0,1.2}, {0,-1.2} }) do
+      local tx, tz = x + off[1], z + off[2]
+      if passable(tx, tz) then
+        spawn_one(tx, tz, 0)
+        break
       end
     end
   end
-  if spawned_count == 0 then return end
 
+  -- ⭐ 固定空中目标：速度倍率 0 + 每帧清速度，无冰系视觉
+  local loco = target.components.locomotor
+  if loco ~= nil then
+    loco:SetExternalSpeedMultiplier(target, PRISON_SPEED_KEY, 0)
+    loco:StopMoving()
+    state.loco = loco
+  end
+  state.task = TheWorld:DoPeriodicTask(FRAMES, function()
+    if state.cleaned or not target:IsValid() then return end
+    local l = target.components.locomotor
+    if l ~= nil then l:StopMoving() end
+    if target.Physics ~= nil then target.Physics:SetVel(0, 0, 0) end
+  end)
+
+  -- 一次性伤害 + snared 事件（官方 dosnaredamage 同款；伤害走通用越战越强加成）
   inst:DoTaskInTime(0.25, function()
-    if not target:IsValid() or target.components.health == nil
+    if state.cleaned or not target:IsValid() or target.components.health == nil
         or target.components.health:IsDead() or target.components.combat == nil then return end
-    target.components.combat:GetAttacked(inst, TUNING.WEED_IVY_SNARE_DAMAGE)
+    target.components.combat:GetAttacked(inst, TUNING.WEED_IVY_SNARE_DAMAGE + HcaneRampageBonus(inst))
     target:PushEvent("snared", { attacker = inst, announce = "ANNOUNCE_SNARED_IVY" })
   end)
 end
@@ -946,7 +1112,7 @@ end
 -- 六色能力总入口：刷新 spellcaster + 六色弹道。
 -- ⭐ 普攻统一变成发射弹道，命中走 combat:DoAttack → weapon.onattack → 现有全部效果
 --    （伤害 + 点燃/冰冻/沙刺/藤蔓 + 击退 + 位面伤害），完全复用现有 onattack 钩子，零重复。
---    取消激活 → 清掉 projectile 恢复近战。
+--    6.7.20 无宝石 → 改发炫彩弹道 hcane_rainbow_projectile（不再退回近战）。
 -- 绿/黄/紫：右键 spellcaster；橙：原生 blinkstaff（见下）。
 -- 六色弹道：红/蓝用官方（自带点燃/熄灭命中特效），其余四色用 hcane_gem_projectile
 -- 同款动画+ physics，只 SetMultColour 换色。全部复用现有 onattack，不复制效果代码。
@@ -964,7 +1130,8 @@ ApplyGemAbility = function(inst)
   local gem = inst._hcane_active_gem
 
   if inst.components.weapon ~= nil then
-    local proj = HCANE_GEM_PROJECTILES[gem]
+    -- 无宝石也发弹道：炫彩版（原 nil → SetProjectile(nil) 会退回近战）
+    local proj = HCANE_GEM_PROJECTILES[gem] or "hcane_rainbow_projectile"
     if inst.components.weapon.projectile ~= proj then
       inst.components.weapon:SetProjectile(proj)
     end
@@ -1351,6 +1518,11 @@ PrefabFiles                      = {
   "hehu_light",
   "cane_hh_fx",
   "cane_shadow_fx",
+  "cane_pillar_hh_fx",
+  "cane_pillar_shadow_fx",
+  "cane_pillar_bloom_fx",
+  "hcane_pillar_slash_fx",
+  "hcane_yellow_slash_fx",
   "hcane_gem_projectile",
 }
 
@@ -1393,59 +1565,125 @@ STRINGS.NAMES.HCANE_GLOMMER      = "H-手杖催熟消耗"
 --   群攻命中同样计数：每个目标独立计数，多次命中可在多处同时触发（孙悟空同款）。
 --   ⚠️ 用户明确：能直接摧毁树木/矿物/建筑，基地附近需注意落点。
 -- ============================================================
+local PILLAR_CFG_LOGGED = false -- 6.7.2 诊断：服务端开关只打印一次
+
 local PILLAR = {
   HITS_PER_TRIGGER = 6,
-  RADIUS = 8,
-  DAMAGE = 200,
-  STRIKER_DAMAGE = 50, -- mk_phantom_heavy.lua:76 同款口径
-  FALL_TIME = 0.55,    -- 光柱下落时间（落地才结算）
+  RADIUS = 16, -- 6.7.16：原 8，落柱范围 ×2（伤害/摧毁/熄灭共用）
+  DAMAGE = 160,       -- 6.7.15：原 200，主伤害压低（越战越强另叠）
+  STRIKER_DAMAGE = 16, -- 6.7.15：原 50，刀光基础伤害（越战越强另叠）
+  BLOOM_DAMAGE = 6,   -- 6.7.15：四散星光扫掠基础伤害（越战越强另叠）
+  FALL_TIME = 0.16,    -- 6.7.21：光柱下落时间 0.55 → 0.16（落地才结算）
 }
 -- 神话书说 patch263_skillgates.lua 的原版排除表 + 友方随从
 local PILLAR_NO_TAGS = { "player", "playerghost", "abigail", "INLIMBO",
   "companion", "laozi", "FX", "NOCLICK", "DECOR", "wall" }
 
-local function HcanePillarStrikers(attacker, x, y, z)
-  -- 6 个方向穿身刀光：复用官方 rocky_snip_fx（零新增资产，动画走官方 rocky 库）
-  -- 每道刀光朝向 = 从中心向外辐射（和孙悟空 mk_striker 六向一致）
-  local combat = attacker and attacker.components.combat or nil
-  for i = 0, 5 do
-    local deg = i * 60
-    local theta = deg * DEGREES
-    local fx = SpawnPrefab("rocky_snip_fx")
-    if fx ~= nil then
-      local dist = 2.2
-      fx.Transform:SetPosition(x + math.cos(theta) * dist, y, z - math.sin(theta) * dist)
-      fx.Transform:SetRotation(deg)
+-- 五角星刀光布局（缓存）：5 道沿五角星五条边（pentagram），6.7.12 起去掉第 6 道
+-- 顶点按 -90 + k*72 排列，边取 k → k+2；每道按边的中点偏移中心，形成镂空五角星
+local HCANE_STAR_LAYOUT = nil
+local HCANE_STAR_RADIUS = 3.6 -- 6.7.13：再往外偏移（原 3.2），五角星更大更明显
+local function HcaneStarLayout()
+  if HCANE_STAR_LAYOUT ~= nil then return HCANE_STAR_LAYOUT end
+  local a = {}
+  for k = 0, 4 do
+    local a1 = (-90 + k * 72) * DEGREES
+    local a2 = (-90 + ((k + 2) % 5) * 72) * DEGREES
+    local x1, z1 = math.cos(a1) * HCANE_STAR_RADIUS, -math.sin(a1) * HCANE_STAR_RADIUS
+    local x2, z2 = math.cos(a2) * HCANE_STAR_RADIUS, -math.sin(a2) * HCANE_STAR_RADIUS
+    local dx, dz = x2 - x1, z2 - z1
+    a[#a + 1] = {
+      deg = math.atan2(-dz, dx) / DEGREES,
+      ox = (x1 + x2) * .5,
+      oz = (z1 + z2) * .5,
+    }
+  end
+  -- 6.7.12：用户要求去掉第 6 道中心竖直刀光，只留 5 道五角星边
+  HCANE_STAR_LAYOUT = a
+  return a
+end
+
+local function HcanePillarStrikers(inst, attacker, x, y, z)
+  -- 落地绽放：6 瓣彩色星光从落点向外打开（独立粒子 prefab，不复用常驻粒子）
+  local bloom = SpawnPrefab("cane_pillar_bloom_fx")
+  if bloom ~= nil then bloom.Transform:SetPosition(x, 0, z) end
+
+  -- 6.7.15：星光扫掠伤害——VFX 粒子服务端无实体，按同一扩散曲线 Lerp(.25,3.0,p*p)
+  --   定时扫掠，每个目标本次只吃一次（tag 去重），基础 6 + 越战越强 Bonus（只读）。
+  local bloom_combat = attacker and attacker.components.combat or nil
+  local bloom_bonus = HcaneRampageBonus(inst)
+  local BLOOM_SWEEP_TIME = 1.1 -- 对齐绽放 OPEN_TIME
+  local BLOOM_STEP = 0.11      -- 10 次扫掠
+  local sweep_t = 0
+  local function bloom_sweep()
+    if not attacker:IsValid() then return end
+    sweep_t = sweep_t + BLOOM_STEP
+    local p = math.clamp(sweep_t / BLOOM_SWEEP_TIME, 0, 1)
+    local r = Lerp(.25, 3.0, p * p) -- 6.7.17：对齐视觉花瓣半径（视觉回退 3.3→3.0）
+    if bloom_combat ~= nil then
+      for _, v in ipairs(TheSim:FindEntities(x, 0, z, r, { "_combat" }, PILLAR_NO_TAGS)) do
+        if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
+            and bloom_combat:IsValidTarget(v) and not v:HasTag("hcane_bloom_struck") then
+          v:AddTag("hcane_bloom_struck")
+          v.components.combat:GetAttacked(attacker, PILLAR.BLOOM_DAMAGE + bloom_bonus, nil, "hcane_bloom_star")
+        end
+      end
     end
-    -- 每道刀光对该方向约 7 格内的敌对目标造成 50 伤害
+    if sweep_t < BLOOM_SWEEP_TIME then
+      TheWorld:DoTaskInTime(BLOOM_STEP, bloom_sweep)
+    else
+      -- 扫掠结束统一清标签（留一点余量给同帧后续事件）
+      TheWorld:DoTaskInTime(0.25, function()
+        for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS + 6, { "hcane_bloom_struck" })) do
+          v:RemoveTag("hcane_bloom_struck")
+        end
+      end)
+    end
+  end
+  TheWorld:DoTaskInTime(BLOOM_STEP, bloom_sweep)
+
+  -- 6.7.12：5 道慢放刀光，五角星摆位（各自偏移中心）+ 同帧一起出现，去掉第 6 道
+  local combat = attacker and attacker.components.combat or nil
+  local layout = HcaneStarLayout()
+  for _, item in ipairs(layout) do
+    local theta = item.deg * DEGREES
+    local fx = SpawnPrefab("hcane_pillar_slash_fx")
+    if fx ~= nil then
+      fx.Transform:SetPosition(x + item.ox, y, z + item.oz)
+      fx.Transform:SetRotation(item.deg)
+    end
+    -- 每道刀光沿自身方向约 7 格内的敌对目标造成 16+bonus 伤害（同一目标本次只吃一道）
     if combat ~= nil then
-      local ex = x + math.cos(theta) * 3.5
-      local ez = z - math.sin(theta) * 3.5
+      local ex = x + item.ox + math.cos(theta) * 1.75
+      local ez = z + item.oz - math.sin(theta) * 1.75
       for _, v in ipairs(TheSim:FindEntities(ex, 0, ez, 3.5, { "_combat" }, PILLAR_NO_TAGS)) do
         if v:IsValid() and v.components.health ~= nil and not v.components.health:IsDead()
             and combat:IsValidTarget(v) and not v:HasTag("hcane_pillar_struck") then
-          v:AddTag("hcane_pillar_struck") -- 同一目标本次冲击只吃一道刀光（防 6 道叠成 300）
-          v.components.combat:GetAttacked(attacker, PILLAR.STRIKER_DAMAGE, nil, "mk_striker")
+          v:AddTag("hcane_pillar_struck")
+          -- 6.7.14：刀光同样吃越战越强（只读 Bonus，不再 Tick 否则涨速翻倍）
+          v.components.combat:GetAttacked(attacker, PILLAR.STRIKER_DAMAGE + HcaneRampageBonus(inst), nil, "mk_striker")
         end
       end
     end
   end
-  -- 下一帧清理临时标签（留给别的 mod 的 onhitotherfn 识别完）
-  TheWorld:DoTaskInTime(0.1, function()
-    for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS + 4, { "hcane_pillar_struck" })) do
+  -- 同帧结算：下一帧清标签即可（旧版错开才需要等最后一道）
+  TheWorld:DoTaskInTime(0.25, function()
+    for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS + 6, { "hcane_pillar_struck" })) do
       v:RemoveTag("hcane_pillar_struck")
     end
   end)
 end
 
-local function HcanePillarImpact(attacker, x, y, z)
+local function HcanePillarImpact(inst, attacker, x, y, z)
   local combat = attacker and attacker.components.combat or nil
+
   for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS, nil, PILLAR_NO_TAGS)) do
     if v:IsValid() and v ~= attacker then
-      -- ① 敌对可攻击目标 200 伤害（只认 _combat + 存活 + IsValidTarget）
+      -- ① 敌对可攻击目标 160 伤害（只认 _combat + 存活 + IsValidTarget）
       if combat ~= nil and v.components.combat ~= nil and v.components.health ~= nil
           and not v.components.health:IsDead() and combat:IsValidTarget(v) then
-        v.components.combat:GetAttacked(attacker, PILLAR.DAMAGE, nil, "hcane_monkey_pillar")
+        -- 6.7.15：主伤害同样叠加越战越强（只读 Bonus）
+        v.components.combat:GetAttacked(attacker, PILLAR.DAMAGE + HcaneRampageBonus(inst), nil, "hcane_monkey_pillar")
       end
       -- ② 直接摧毁 workable（捕虫网除外）——官方 Destroy 通道自带掉落+碎裂特效
       -- ⚠️ 官方 groundpounder.lua:88-90 原版口径：CanBeWorked + action ~= ACTIONS.NET
@@ -1460,24 +1698,47 @@ local function HcanePillarImpact(attacker, x, y, z)
   if puff ~= nil then puff.Transform:SetPosition(x, 0, z) end
   local ring = SpawnPrefab("groundpoundring_fx")
   if ring ~= nil then ring.Transform:SetPosition(x, 0, z) end
-  HcanePillarStrikers(attacker, x, y, z)
+  HcanePillarStrikers(inst, attacker, x, y, z)
+
+  -- 6.7.17：熄灭放在落地结算最后（伤害/workable/刀光都结算完再扫尾灭火）
+  --   照抄官方 books.lua book_fire（第 623-638 行）：
+  --   FIRE_CANT_TAGS = { "INLIMBO", "lighter" }, FIRE_ONEOF_TAGS = { "fire", "smolder" }
+  --   burnable:Extinguish(true, 0) = 连闷烧一起灭 + propagator 热量重置到 0
+  local FIRE_CANT_TAGS = { "INLIMBO", "lighter" }
+  local FIRE_ONEOF_TAGS = { "fire", "smolder" }
+  for _, fire in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS, nil, FIRE_CANT_TAGS, FIRE_ONEOF_TAGS)) do
+    if fire:IsValid() and fire.components.burnable ~= nil then
+      fire.components.burnable:Extinguish(true, 0)
+    end
+  end
 end
 
--- 每次命中计数（挂在目标上，和孙悟空 target.monkey_kinghit 同款）
+-- ⭐ 6.7.2：命中计数从「目标」改到「手杖本身」。
+-- 旧写法 target.hcane_pillar_hit 挂在目标实体上：高伤害配置下目标 2~3 下就死，
+-- 计数器随目标一起消失，永远攒不到 6 → 线上看起来「什么都没有」。
+-- 现在每 6 次命中（主目标 + 群攻都算）必落柱；也不再要求 all_active 总开关，
+-- 独立开关 monkey_pillar 打开就生效，避免玩家以为「功能没开」。
 local function HcanePillarOnHit(inst, attacker, target)
-  if not config.monkey_pillar or not inst.all_active then return end
+  if not config.monkey_pillar then return end
   if target == nil or not target:IsValid() then return end
   if attacker == nil or not attacker:IsValid() then return end
-  target.hcane_pillar_hit = (target.hcane_pillar_hit or 0) + 1
-  if target.hcane_pillar_hit < PILLAR.HITS_PER_TRIGGER then return end
-  target.hcane_pillar_hit = 0
+  inst.hcane_pillar_hits = (inst.hcane_pillar_hits or 0) + 1
+  local hits = inst.hcane_pillar_hits
+  print(string.format("[hcane][pillar] hit=%d/%d target=%s active=%s",
+    hits, PILLAR.HITS_PER_TRIGGER, tostring(target.prefab), tostring(inst.all_active)))
+  if hits < PILLAR.HITS_PER_TRIGGER then return end
+  inst.hcane_pillar_hits = 0
+  print("[hcane][pillar] TRIGGER! falling pillar + strikers")
 
   local x, y, z = target.Transform:GetWorldPosition()
-  -- 从天而降的柱体视觉：高处生成粒子，逐帧下移；落地才结算伤害/摧毁
-  local fx_name = (config.fx_particle_type == "shadow") and "cane_shadow_fx"
-    or (config.fx_particle_type == "none") and "cane_hh_fx" or "cane_hh_fx"
+  -- 从天而降的柱体视觉：高处生成「落柱专用放大版」粒子，逐帧下移；落地才结算伤害/摧毁
+  -- ⚠️ 6.7.9：手杖常驻粒子 cane_hh_fx / cane_shadow_fx 保持原尺寸，不再直接放大
+  local fx_name = (config.fx_particle_type == "shadow") and "cane_pillar_shadow_fx"
+    or "cane_pillar_hh_fx"
   local fx = SpawnPrefab(fx_name)
-  local STEP = 0.055
+  -- 6.7.21：FALL_TIME 缩到 0.16 后步长同步 0.055 → 0.032（≈1 tick），
+  -- 5 步下落仍平滑；步长不能小于 1 tick，否则任务排队超出 FALL_TIME、光柱没落完就结算伤害
+  local STEP = 0.032
   local steps = math.max(1, math.floor(PILLAR.FALL_TIME / STEP))
   local height = 11
   if fx ~= nil then
@@ -1489,13 +1750,14 @@ local function HcanePillarOnHit(inst, attacker, target)
         end
       end)
     end
-    inst:DoTaskInTime(PILLAR.FALL_TIME + 0.05, function()
+    -- 6.7.20：落地后停留再收短到 +0.2 秒（原 0.36 秒）
+    inst:DoTaskInTime(PILLAR.FALL_TIME + 0.2, function()
       if fx:IsValid() then fx:Remove() end
     end)
   end
   inst:DoTaskInTime(PILLAR.FALL_TIME, function()
     if not attacker:IsValid() then return end
-    HcanePillarImpact(attacker, x, y, z)
+    HcanePillarImpact(inst, attacker, x, y, z)
   end)
 end
 
@@ -1518,6 +1780,12 @@ AddPrefabPostInit("cane", function(inst)
   -- 以下只在主机端执行修改
   if not TheWorld.ismastersim then
     return inst
+  end
+
+  -- ⭐ 6.7.2 诊断：确认服务端实际读到的开关（客户端配置与服务端是两份）
+  if not PILLAR_CFG_LOGGED then
+    PILLAR_CFG_LOGGED = true
+    print("[hcane][pillar] server config monkey_pillar=" .. tostring(config.monkey_pillar))
   end
 
   -- 把手杖自身状态推到 netvar（服务端写）。所有改状态入口都走这里，
@@ -1698,15 +1966,6 @@ AddPrefabPostInit("cane", function(inst)
     if not inst._planardamage_mult then
       inst._planardamage_mult = 1 -- 位面伤害原始倍率
     end
-    -- 重置额外伤害函数（直接判断配置开关）
-    local function ResetExtraDamage()
-      inst.extra_damage = 0
-      inst.combat_timer = nil
-      -- 恢复基础伤害
-      inst.components.weapon:SetDamage(config.damage * inst._damage_mult)
-      inst.components.planardamage:SetBaseDamage(config.planardamage * inst._planardamage_mult)
-    end
-
     -- 伤害转换逻辑封装（复用函数）
     local function ApplyDamageConversions(attacker, damage)
       -- 生命转换
@@ -1737,28 +1996,12 @@ AddPrefabPostInit("cane", function(inst)
 
       inst.singlefight_target = target or false
 
-      -- 越攻击越强 核心逻辑（简化版）
-      -- 击飞现在是独立开关，和伤害互不干扰：开着击飞也能叠伤害
+      -- ⭐ 6.7.11 通用越战越强：66% 概率 +1~16，无上限，66s 未攻击归零
+      --   加成恒累加（召唤物永远吃得到）；配置项只控制手杖本体是否跟着涨
+      local bonus = HcaneRampageTick(inst)
       if config.extra_damage then
-        -- 初始化累加变量（首次触发时）
-        inst.extra_damage = inst.extra_damage or 0
-        inst.max_extra_damage = 1666
-
-        -- 刷新16秒重置计时器
-        if inst.combat_timer ~= nil then
-          inst.combat_timer:Cancel()
-        end
-        inst.combat_timer = inst:DoTaskInTime(16, ResetExtraDamage)
-
-        -- 随机累加1-6点伤害，限制上限1666
-        if math.random() < 0.16 then
-          local add_damage = math.random(1, 6)
-          inst.extra_damage = math.min(inst.extra_damage + add_damage, inst.max_extra_damage)
-        end
-
-        -- 叠加额外伤害并更新武器伤害
-        final_base_damage = base_damage + inst.extra_damage
-        final_base_planardamage = base_planardamage + inst.extra_damage
+        final_base_damage = base_damage + bonus
+        final_base_planardamage = base_planardamage + bonus
         inst.components.weapon:SetDamage(final_base_damage)
         if not inst.components.planardamage then
           inst:AddComponent("planardamage")
@@ -1822,8 +2065,10 @@ AddPrefabPostInit("cane", function(inst)
 
             -- 橙法杖：群攻目标脚下同样冒沙刺（无冷却，每次命中即召唤）
             HcaneOrangeSandspikeOnAttack(inst, ent)
-            -- 绿法杖：群攻目标周围同样召唤 ivy_snare（每个目标独立，官方自管生命周期）
+            -- 绿法杖：群攻目标同样铺环形藤蔓（每目标最多一层，重复命中不叠加）
             HcaneGreenIvySnareOnAttack(inst, attacker, ent)
+            -- 黄法杖：群攻目标同样切彩色刀光（0.16s 节流，群攻共享一次）
+            HcaneYellowGestaltOnAttack(inst, attacker, ent)
 
             -- 群攻目标一起被拍飞（掌掴模式下，像熊大拍地那样一片全飞）
             -- ⭐ 6.4.2：击飞也受总开关门禁——关闭后群攻不再拍飞
@@ -1848,8 +2093,10 @@ AddPrefabPostInit("cane", function(inst)
       HcanePurpleLightningOnAttack(inst, attacker, target)
       -- 橙法杖：目标脚下冒沙刺（官方蚁狮同款 sandspike_tall/med/short）
       HcaneOrangeSandspikeOnAttack(inst, target)
-      -- 绿法杖：目标周围召唤官方 ivy_snare 缠绕定身
+      -- 绿法杖：目标脚下环形藤蔓 + 无冰定身（已去掉暗影锁链视觉）
       HcaneGreenIvySnareOnAttack(inst, attacker, target)
+      -- 黄法杖：彩色刀光切过目标（6.7.18 起不再召唤官方虚影）
+      HcaneYellowGestaltOnAttack(inst, attacker, target)
 
       -- 5. 掌掴击退（伤害与位面伤害都为 0 时的核心效果，仿 handpillow_steelwool）
       --    注意：这不是"另一种状态"，攻击本身照常完整执行（受击动画/仇恨/伤害结算），
@@ -4178,14 +4425,23 @@ if not GLOBAL.TheNet:IsDedicated() then
         local equipped = self.item ~= nil and self.item.replica ~= nil
             and self.item.replica.equippable ~= nil
             and self.item.replica.equippable:IsEquipped() == true or false
+        local old_anchor = controls.hcane_gem_anchor
         if equipped then
           controls.hcane_gem_anchor = self.hcane_gem_status
           self.hcane_gem_status:Show()
         else
-          if controls.hcane_gem_anchor == self.hcane_gem_status then
+          if old_anchor == self.hcane_gem_status then
             controls.hcane_gem_anchor = nil
           end
           self.hcane_gem_status:Hide()
+        end
+        -- ⭐ 6.7.2：锚点变化 = 装备栏手杖状态变化的权威信号（切箱子回来 tile 重建也会走到）。
+        --   推给轮盘替代旧的 0.5s 轮询，事件驱动补状态，不再每帧白跑。
+        if controls.hcane_gem_anchor ~= old_anchor then
+          local owner = GLOBAL.ThePlayer
+          if owner ~= nil then
+            owner:PushEvent("hcane_gem_anchor_changed", controls.hcane_gem_anchor)
+          end
         end
       end
       SetDialAnchor()
@@ -4341,3 +4597,8 @@ if not GLOBAL.TheNet:IsDedicated() then
     end)
   end
 end
+
+
+-- 6.7.18：黄宝石已改为彩色刀光，不再生成 alterguardianhat_projectile，
+-- 原「全局虚影染黄」postinit 一并删除，避免污染官方启蒙帽召唤的虚影。
+

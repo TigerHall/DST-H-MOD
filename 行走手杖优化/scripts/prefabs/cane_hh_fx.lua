@@ -1,3 +1,4 @@
+-- 手杖常驻星光：以官方原始尺寸为基础略微调大 + 呼吸灯彩色（6.7.11）
 local SPARKLE_TEXTURE = resolvefilepath("images/fx/hh.tex")
 
 local ADD_SHADER = "shaders/vfx_particle_add.ksh"
@@ -17,21 +18,28 @@ local function IntColour(r, g, b, a)
     return { r / 255, g / 255, b / 255, a / 255 }
 end
 
+-- 呼吸灯：8 色循环 + 每色亮暗脉动，单颗粒子生命周期内走完一轮彩虹
+local RAINBOW = {
+    { 255, 120, 120 }, { 255, 195, 100 }, { 255, 245, 130 }, { 140, 240, 140 },
+    { 120, 210, 255 }, { 145, 145, 255 }, { 215, 130, 255 }, { 255, 130, 205 },
+}
+
 local function InitEnvelope()
     local envs = {}
-    local t = 0
-    local step = .15
-    while t + step + .01 < 1 do
-        table.insert(envs, { t, IntColour(153, 204, 153, 255) })
-        t = t + step
-        table.insert(envs, { t, IntColour(153, 204, 153, 0) })
-        t = t + .01
+    local n = #RAINBOW
+    local dt = 1 / n
+    for i = 1, n do
+        local c = RAINBOW[i]
+        local t = (i - 1) * dt
+        table.insert(envs, { t, IntColour(c[1], c[2], c[3], 220) })
+        table.insert(envs, { t + dt * .5, IntColour(c[1], c[2], c[3], 100) })
     end
-    table.insert(envs, { 1, IntColour(153, 204, 153, 0) })
-
+    local last = RAINBOW[1]
+    table.insert(envs, { 1, IntColour(last[1], last[2], last[3], 0) })
     EnvelopeManager:AddColourEnvelope(COLOUR_ENVELOPE_NAME, envs)
 
-    local sparkle_max_scale = .4
+    -- 原始 .4 为基础 ×1.25 → .5，只比官方原版略大
+    local sparkle_max_scale = .5
     EnvelopeManager:AddVector2Envelope(
         SCALE_ENVELOPE_NAME,
         {
@@ -78,7 +86,6 @@ local function fn()
 
     inst.persists = false
 
-    --Dedicated server does not need to spawn local particle fx
     if TheNet:IsDedicated() then
         return inst
     elseif InitEnvelope ~= nil then
@@ -105,13 +112,14 @@ local function fn()
 
     local tick_time = TheSim:GetTickTime()
 
-    local sparkle_desired_pps_low = 16
-    local sparkle_desired_pps_high = 66
+    -- 原始 16/66 为基础 ×1.25 → 20/82
+    local sparkle_desired_pps_low = 20
+    local sparkle_desired_pps_high = 82
     local low_per_tick = sparkle_desired_pps_low * tick_time
     local high_per_tick = sparkle_desired_pps_high * tick_time
     local num_to_emit = 0
 
-    local sphere_emitter = CreateSphereEmitter(.36)
+    local sphere_emitter = CreateSphereEmitter(.45) -- 原始 .36 ×1.25
     inst.last_pos = inst:GetPosition()
 
     EmitterManager:AddEmitter(inst, nil, function()

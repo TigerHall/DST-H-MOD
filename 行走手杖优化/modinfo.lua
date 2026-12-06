@@ -49,7 +49,7 @@ end
 
 --  基础信息
 name = L and "H-Cane Enhancement" or "H-手杖强化"
-version = "6.7"
+version = "6.7.21"
 description =
     L and
     ("V" .. version .. "\n" .. [[
@@ -217,8 +217,8 @@ configuration_options = {
     "越战越强",
     "Ramping Damage",
     false,
-    "是否启用攻击叠加伤害效果（每次攻击有概率增加1~6点伤害，上限1666点，16秒无战斗重置）",
-    "Enable ramping damage effect (Maybe randomly increase 1~6 damage per attack, max 1666 damage, reset after 16s of inactivity)",
+    "手杖本体是否跟随越战越强（每次命中16%概率+1~16伤害，无上限，66秒无战斗重置；关闭时四色召唤物仍享受加成）",
+    "Enable ramping damage on the cane (16% chance +1~16 per hit, no cap, 66s idle reset; summons always benefit even when off)",
     "每次攻击都会变强，持续战斗伤害拉满",
     "Damage increases with each attack, max damage in continuous combat",
     "关闭叠加效果，伤害保持基础值不变",

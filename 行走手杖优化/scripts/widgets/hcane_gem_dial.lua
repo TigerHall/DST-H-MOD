@@ -122,6 +122,8 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     self._has_cane = false
     self._used_fallback = false
     self._hue_time = 0
+    -- ⭐ 6.7.4：按需校验节流（只在鼠标移动且当前认为没手杖时查 replica）
+    self._last_cane_check = 0
 
     -- 中心不再画手杖图标：视觉由手杖格上的 hcane_gem_status 承担。
     self.wheel = self:AddChild(Widget("hcane_gem_wheel"))
@@ -182,7 +184,12 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     --    红(180°)/橙(0°)各有一半扇区超出上半圆 15°：角度用 345..360 表橙的超出部分、
     --    180..195 表红的超出部分。ly 门禁放宽到 -45，手杖格在下方约 100 单位不吞。
     local function hit_test(x, y)
-        if not self._has_cane then return nil end
+        -- ⭐ 6.7.4 修正循环依赖死锁：6.7.1 曾把门禁改成 wheel:IsVisible()，
+        --   但 wheel 只有 _SetExpanded(true) 才 Show，而展开又依赖 hit_test 返回非 nil
+        --   → 鼠标永远命中不了中心 → 轮盘永远展不开 → 完全失效。
+        --   门禁只能是「整体可用」(self:IsVisible() + _has_cane)，
+        --   展开状态是 hover 的结果，绝不能当命中前提。
+        if not self:IsVisible() or not self._has_cane then return nil end
         local lx, ly = to_local(x, y)
         local c2 = lx * lx + ly * ly
         if c2 <= CENTER_RADIUS * CENTER_RADIUS then return "center" end
@@ -208,6 +215,16 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     self._hit_test = hit_test
 
     self._hover_handler = TheInput:AddMoveHandler(function(x, y)
+        -- ⭐ 6.7.4：事件丢失的兜底改成「按需校验」——只在此刻认为没手杖、
+        --   且距上次校验超过 0.5s 时才读一次 replica；鼠标不动时零开销，
+        --   不恢复旧版每帧/每 0.5s 常驻轮询。
+        if not self._has_cane then
+            local now = GetTime()
+            if now - (self._last_cane_check or 0) > 0.5 then
+                self._last_cane_check = now
+                self:_CheckHasCane()
+            end
+        end
         if not self:IsVisible() then
             self:_ApplyHover(nil, 0)
             return
@@ -250,11 +267,15 @@ local GemDial = Class(Widget, function(self, unlock_enabled, on_unlock, on_activ
     --   而存档恢复的手杖不会再推 equip 事件（服务端 Equip() 不重放），事件驱动永远等不到。
     --   修法：启动阶段有限次补查（0.2/0.5/1.0/2.0s），一旦读到手杖就停 —— 非常驻轮询。
     --   equip/unequip 监听也从 _BindNetListeners 挪到构造末尾直接挂，避免绑定重试期间丢事件。
+    -- ⭐ 6.7.2：彻底去掉 0.5s 装备状态轮询 —— 装备/卸装官方事件 +
+    --   itemtile 写锚点时推的 hcane_gem_anchor_changed 双保险，覆盖「切箱子回来 tile 重建」
+    --   这类 equip 事件丢失的场景（旧版靠常驻轮询补，白耗每帧）。
     local function OnEquipChanged() self:_CheckHasCane() end
     local _owner = ThePlayer
     if _owner ~= nil then
       self.inst:ListenForEvent("equip", OnEquipChanged, _owner)
       self.inst:ListenForEvent("unequip", OnEquipChanged, _owner)
+      self.inst:ListenForEvent("hcane_gem_anchor_changed", OnEquipChanged, _owner)
     end
     self:_CheckHasCane()
     for _, delay in ipairs({ 0.2, 0.5, 1.0, 2.0 }) do
@@ -292,6 +313,13 @@ end
 function GemDial:OnUpdate(dt)
     local parent = self:GetParent()
     if parent == nil or not self:IsVisible() then return end
+
+    -- ⭐ 6.7.2：装备状态已改事件驱动（equip/unequip + hcane_gem_anchor_changed），
+    --   这里不再每 0.5s 轮询 replica；只在有新状态时由事件推过来。
+
+    -- ⭐ 6.7.1 锚点恢复：旧写法 anchor 失效后 fallback 一次就锁死（_used_fallback=true
+    -- 后不再跟随），切箱子回来 ItemTile 重建出新 anchor 却跟不回 → 轮盘留在默认位置。
+    -- 改成 anchor 有效就每帧跟随、失效才回默认，恢复后自动跟上。
     local hud = ThePlayer ~= nil and ThePlayer.HUD or nil
     local controls = hud ~= nil and hud.controls or nil
     local anchor = controls ~= nil and controls.hcane_gem_anchor or nil
@@ -309,17 +337,19 @@ function GemDial:OnUpdate(dt)
         self:SetPosition((p.x - pp.x) * s.x, (p.y - pp.y) * s.y, 0)
     end
 
-    -- 炫彩：总开关开 → 顶部彩虹宝石 + 选中宝石跑色相循环（不跑全量刷新）
+    -- 炫彩：总开关开 → 顶部彩虹宝石 + 选中宝石跑色相循环（不跑全量刷新）。
+    -- ⭐ 6.7.2：轮盘收起时宝石全隐藏，没必要算色相；只在展开（鼠标命中）时动。
     self._hue_time = self._hue_time + dt
-    if self._multi_active then
+    if self._multi_active and self._expanded then
         local h = self._hue_time * 2 * math.pi / 1.6
         local r = (math.sin(h) + 1) / 2
         local g = (math.sin(h + 2.094) + 1) / 2
         local b = (math.sin(h + 4.189) + 1) / 2
+        local a = 1 -- 6.7.8：已移除 30s 变淡，恒满亮
         for _, img in ipairs(self._gem_buttons) do
             if img._is_none then
-                set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, 1)
-                if img._glow then img._glow:SetTint(r, g, b, 1) end
+                set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, a)
+                if img._glow then img._glow:SetTint(r, g, b, a) end
                 break
             end
         end
@@ -327,7 +357,7 @@ function GemDial:OnUpdate(dt)
             local i = GEM_BY_KEY[self._active]
             local img = i ~= nil and self._gem_buttons[i] or nil
             if img ~= nil and not img._is_none then
-                set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, 1)
+                set_item_tint(img, r * 0.4 + 0.6, g * 0.4 + 0.6, b * 0.4 + 0.6, a)
             end
         end
     end
@@ -441,18 +471,24 @@ function GemDial:RefreshVisual()
             r, g, b = 1, 1, 1                 -- 选中=亮（炫彩由 OnUpdate 接管）
         end
 
+        -- 6.7.8：已移除 30s 变淡，alpha 恒 1
+        local dim_a = 1
         if img._is_none then
             -- 6.2.2：彩虹宝石贴图；关=普通贴图（重置白），开=炫彩由 OnUpdate 接管
-            set_item_tint(img, 1, 1, 1, 1)
+            set_item_tint(img, 1, 1, 1, dim_a)
         else
-            set_item_tint(img, r, g, b, 1)
+            set_item_tint(img, r, g, b, dim_a)
         end
 
         -- none 项=总开关：发光层严格跟随 multi_active（开=炫彩），关时不叠白光
         local glow_on = img._is_none and self._multi_active
             or (not img._is_none and active)
         if glow_on then
-            if img._glow then img._glow:Show() end
+            if img._glow then
+                local c = gem.glow or { 1, 1, 1 }
+                img._glow:SetTint(c[1], c[2], c[3], dim_a)
+                img._glow:Show()
+            end
         else
             if img._glow then img._glow:Hide() end
         end
@@ -460,7 +496,7 @@ function GemDial:RefreshVisual()
         if img._shine then
             if usable then
                 local a = (active or hovered) and 0.8 or 0.3
-                img._shine:SetTint(a, a, a, 1)
+                img._shine:SetTint(a, a, a, dim_a)
                 img._shine:Show()
             else
                 img._shine:Hide()

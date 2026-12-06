@@ -1,9 +1,5 @@
---------------------------------------------------------------------------
--- 暗影粒子特效
+-- 暗影粒子特效（手杖常驻）：原始尺寸略放大 + 呼吸灯彩色（6.7.11）
 -- 使用官方 fx/pocketwatch.tex 纹理（Alarming Clock 同款）
--- 不需要任何自定义图片素材
---------------------------------------------------------------------------
-
 local SPARKLE_TEXTURE = "fx/pocketwatch.tex"
 local ADD_SHADER = "shaders/vfx_particle_add.ksh"
 
@@ -22,20 +18,27 @@ local function IntColour(r, g, b, a)
   return { r / 255, g / 255, b / 255, a / 255 }
 end
 
-local function InitEnvelope()
-  -- 暗影色：半透明灰黑 → 透明（Alarming Clock 同款暗色调）
-  EnvelopeManager:AddColourEnvelope(
-    COLOUR_ENVELOPE_NAME,
-    {
-      { 0,   IntColour(15, 10, 25, 180) },
-      { .15, IntColour(40, 15, 60, 200) },
-      { .4,  IntColour(30, 10, 50, 140) },
-      { .7,  IntColour(10, 5, 20, 60) },
-      { 1,   IntColour(0, 0, 0, 0) },
-    }
-  )
+local RAINBOW = {
+  { 255, 120, 120 }, { 255, 195, 100 }, { 255, 245, 130 }, { 140, 240, 140 },
+  { 120, 210, 255 }, { 145, 145, 255 }, { 215, 130, 255 }, { 255, 130, 205 },
+}
 
-  local shadow_max_scale = .45
+local function InitEnvelope()
+  local envs = {}
+  local n = #RAINBOW
+  local dt = 1 / n
+  for i = 1, n do
+    local c = RAINBOW[i]
+    local t = (i - 1) * dt
+    table.insert(envs, { t, IntColour(c[1], c[2], c[3], 150) })
+    table.insert(envs, { t + dt * .5, IntColour(c[1], c[2], c[3], 70) })
+  end
+  local last = RAINBOW[1]
+  table.insert(envs, { 1, IntColour(last[1], last[2], last[3], 0) })
+  EnvelopeManager:AddColourEnvelope(COLOUR_ENVELOPE_NAME, envs)
+
+  -- 原始 .45 为基础 ×1.25 → .56
+  local shadow_max_scale = .56
   EnvelopeManager:AddVector2Envelope(
     SCALE_ENVELOPE_NAME,
     {
@@ -84,7 +87,6 @@ local function fn()
 
   inst.persists = false
 
-  --Dedicated server does not need to spawn local particle fx
   if TheNet:IsDedicated() then
     return inst
   elseif InitEnvelope ~= nil then
