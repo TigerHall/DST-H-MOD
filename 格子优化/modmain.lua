@@ -775,6 +775,76 @@ local function SetupEyeboneAutoCollect(inst)
   end)
 end
 
+-- ⭐ 5.7.2：容器组件级修复/降级助手 —— 定时任务和彩虹宝石按钮共用同一份逻辑。
+-- 旧的两个函数收 inst，这里收 container 组件，避免宝石能力里再抄一遍判定。
+local function RepairAllInContainer(container)
+  if container == nil then return false end
+  local did = false
+  for i = 1, container:GetNumSlots() do
+    local item = container:GetItemInSlot(i)
+    if item and item:IsValid() then
+      local repaired = false
+      if item.components.finiteuses then
+        local pct = item.components.finiteuses:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then
+          item.components.finiteuses:SetPercent(1.0); repaired = true
+        end
+      elseif item.components.fueled then
+        local pct = item.components.fueled:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then
+          item.components.fueled:SetPercent(1.0); repaired = true
+        end
+      elseif item.components.armor then
+        local pct = item.components.armor:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then
+          item.components.armor:SetPercent(1.0); repaired = true
+        end
+      end
+      if item.components.perishable then
+        local pct = item.components.perishable:GetPercent()
+        if pct > 0.0001 and pct < 0.9999 then
+          item.components.perishable:SetPercent(1.0); repaired = true
+        end
+      end
+      if repaired then
+        item:PushEvent("repaired")
+        did = true
+      end
+    end
+  end
+  return did
+end
+
+local function DegradeAllInContainer(container)
+  if container == nil then return false end
+  local did = false
+  for i = 1, container:GetNumSlots() do
+    local item = container:GetItemInSlot(i)
+    if item and item:IsValid() then
+      local degraded = false
+      if item.components.finiteuses then
+        local pct = item.components.finiteuses:GetPercent()
+        if pct > 0.0601 then item.components.finiteuses:SetPercent(0.06); degraded = true end
+      elseif item.components.fueled then
+        local pct = item.components.fueled:GetPercent()
+        if pct > 0.0601 then item.components.fueled:SetPercent(0.06); degraded = true end
+      elseif item.components.armor then
+        local pct = item.components.armor:GetPercent()
+        if pct > 0.0601 then item.components.armor:SetPercent(0.06); degraded = true end
+      end
+      if item.components.perishable then
+        local pct = item.components.perishable:GetPercent()
+        if pct > 0.0601 then item.components.perishable:SetPercent(0.06); degraded = true end
+      end
+      if degraded then
+        item:PushEvent("repaired")
+        did = true
+      end
+    end
+  end
+  return did
+end
+
 -- 每6秒修复容器内物品：耐久/燃料/护甲/新鲜度恢复至100%（跳过 ≤0.01% 将毁的物品，使用 0.9999 避免浮点精度将 100% 误判）
 local function RepairContainerItems(inst)
   if not inst or not inst:IsValid() then return end
@@ -930,22 +1000,12 @@ local function ArrangeContainerItems(inst)
     end
   end
 
-  -- Step 3: 按 prefab 字母顺序排序；同名物品用「耐久降序」做稳定键（5.6.4）
-  -- 否则 10 把耐久不同的镐子每次整理顺序都不同（table.sort 不稳定 + 取出顺序浮动）。
-  local function ItemDurability(it)
-    local c = it.components
-    if c == nil then return 0 end
-    if c.finiteuses then return c.finiteuses:GetPercent() or 0 end
-    if c.armor then return c.armor:GetPercent() or 0 end
-    if c.fueled then return c.fueled:GetPercent() or 0 end
-    if c.perishable then return c.perishable:GetPercent() or 0 end
-    return 0
-  end
+  -- Step 3: ⭐ 5.7.2 按「物品名(prefab) → 唯一 GUID」固定排序。
+  -- 旧版还塞了耐久/数量做中间键，线上客机读不到 components → 同名物品顺序漂移；
+  -- 去掉中间键，只留名字 + 永远不变的 GUID，任何端/任何次整理结果都一致。
   table.sort(items, function(a, b)
     if a.prefab ~= b.prefab then return a.prefab < b.prefab end
-    local da, db = ItemDurability(a), ItemDurability(b)
-    if da ~= db then return da > db end
-    return (a.GUID or 0) < (b.GUID or 0) -- 最终兜底：绝对稳定
+    return (a.GUID or 0) < (b.GUID or 0)
   end)
 
   -- Step 4: 重新放入容器（同样 pcall：第三方 hook 若连"设 owner 为非 nil"也崩，别把整理变成崩服）
@@ -992,6 +1052,10 @@ local function DoSortAndRepair(inst)
   end
 end
 
+-- 绿/红月眼空间的彩虹宝石增强回调（后面 MakeGemPowerBtn 定义好再赋值）。
+-- 定时任务只做 DoSortAndRepair，绝不碰宝石；这里只由按钮点击触发。
+local gem_green_btn_fn, gem_red_btn_fn = nil, nil
+
 -- 给两个容器添加原生 buttoninfo 按钮：排序 + 对应空间的修复/降级（一步到位）
 local function SetupOneButtonPerContainer()
   if not config.repair_to_full then return end -- 配置关闭则不生成按钮
@@ -999,10 +1063,14 @@ local function SetupOneButtonPerContainer()
   local containers = GLOBAL.require("containers")
   local params = containers.params
 
-  -- 统一的按钮回调：先整理，再根据容器做修复或降级
+  -- 统一的按钮回调：先整理，再根据容器做修复/降级；
+  -- 绿/红两色再叠加彩虹宝石增强（≥16 颗，仅点击生效）
   local function btn_fn(inst, doer)
     if inst.components.container ~= nil then                                          -- 服务端
       DoSortAndRepair(inst)
+      local extra = (inst.prefab == "rabbitkinghorn_container" and gem_green_btn_fn)
+          or (inst.prefab == "shadow_container" and gem_red_btn_fn) or nil
+      if extra ~= nil then extra(inst, doer) end
     elseif inst.replica.container ~= nil and not inst.replica.container:IsBusy() then -- 客户端
       SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
     end
@@ -2250,230 +2318,86 @@ local sortonly_validfn = function(inst)
   return inst.replica.container ~= nil and not inst.replica.container:IsEmpty()
 end
 
--- 蓝色月眼空间的增强按钮：排序 + 消耗彩虹宝石 → 堆叠+16 + 复制bundle/gift
-local function hslot_btn_fn(inst, doer)
-  if inst.components.container ~= nil then
-    -- 1. 先排序
-    ArrangeContainerItems(inst)
+-- ====================================================================
+-- ⭐ 5.7.2 彩虹宝石能力统一
+-- 四色口袋空间（蓝/紫/橙/黄）：≥16 颗 → 修复至100% + 复制包裹最多6个
+-- 绿眼（兔洞）：基础整理修复 + ≥16 颗 → 再叠加 可堆叠+16、复制包裹最多6个
+-- 红眼（暗影）：基础整理降级 + ≥16 颗 → 再叠加 可堆叠×2、复制包裹最多6个
+-- ⚠️ 绿/红的 6s 定时任务只调 DoSortAndRepair，绝不触发宝石；只有点按钮才生效。
+-- ====================================================================
+local GEM_MIN = 16
+local COPY_MAX = 6
 
-    -- 2. 遍历容器找宝石、可堆叠物品、bundle/gift
-    local container = inst.components.container
-    local gem_total = 0          -- 彩虹宝石总数
-    local gem_consume_slot = nil -- 要从哪个槽消耗
-    local stackable_items = {}
-    local first_bundle = nil
-
-    for slot = 1, container:GetNumSlots() do
-      local item = container:GetItemInSlot(slot)
-      if item then
-        if item.prefab == "opalpreciousgem" then
-          local stack = item.components.stackable and item.components.stackable:StackSize() or 1
-          gem_total = gem_total + stack
-          -- 记下第一个有宝石的槽，后续消耗用
-          if gem_consume_slot == nil then gem_consume_slot = slot end
-        elseif item.components.stackable and item.prefab ~= "opalpreciousgem" then
-          table.insert(stackable_items, item)
-        end
-        if first_bundle == nil and item:HasTag("bundle") then
-          first_bundle = item
-        end
-      end
+-- 容器内彩虹宝石计数 + 记录消耗槽（堆 >40 时不能直接整堆 RemoveItemBySlot）
+local function ScanGems(container)
+  local total, slot = 0, nil
+  for i = 1, container:GetNumSlots() do
+    local item = container:GetItemInSlot(i)
+    if item and item:IsValid() and item.prefab == "opalpreciousgem" then
+      total = total + (item.components.stackable and item.components.stackable:StackSize() or 1)
+      if slot == nil then slot = i end
     end
-
-    -- 3. 宝石数 ≥ 16 才消耗 1 个执行增强效果（4.8.3：四色门槛统一为 16）
-    if gem_total >= 16 then
-      local has_effect = false
-
-      -- 给所有可堆叠物品各增加 16 数量
-      if #stackable_items > 0 then
-        for _, item in ipairs(stackable_items) do
-          if item.components.stackable then
-            local old = item.components.stackable:StackSize()
-            item.components.stackable:SetStackSize(old + 16)
-          end
-        end
-        has_effect = true
-      end
-
-      -- 还有空格则深度复制第一个 bundle/gift（含内部物品）
-      if first_bundle and container:CanAcceptCount(first_bundle, 1) > 0 then
-        local copy = SpawnPrefab(first_bundle.prefab)
-        if copy and first_bundle.components.unwrappable and first_bundle.components.unwrappable.itemdata then
-          -- 深度复制 itemdata（bundle 内部的物品清单）
-          local itemdata_copy = {}
-          for i, v in ipairs(first_bundle.components.unwrappable.itemdata) do
-            itemdata_copy[i] = deepcopy(v)
-          end
-          copy.components.unwrappable.itemdata = itemdata_copy
-          copy.components.unwrappable.origin = first_bundle.components.unwrappable.origin
-          -- 更新 bundle 外观（大小/图标匹配物品数量）
-          if copy.components.unwrappable.onwrappedfn then
-            copy.components.unwrappable.onwrappedfn(copy, #itemdata_copy)
-          end
-        end
-        if copy then
-          container:GiveItem(copy)
-          has_effect = true
-        end
-      end
-
-      -- 至少有一个效果生效时才消耗 1 颗宝石
-      if has_effect then
-        local gem = container:RemoveItemBySlot(gem_consume_slot)
-        if gem then
-          if gem.components.stackable and gem.components.stackable:StackSize() > 1 then
-            -- 有多颗宝石堆叠，只取一颗，剩下的放回
-            gem.components.stackable:SetStackSize(gem.components.stackable:StackSize() - 1)
-            container:GiveItem(gem)
-          else
-            gem:Remove()
-          end
-        end
-      end
-    end
-  elseif inst.replica.container ~= nil and not inst.replica.container:IsBusy() then
-    SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
   end
+  return total, slot
 end
 
--- ====================================================================
--- 紫/橙/黄月眼空间的专属增强按钮
--- 统一模式：先排序 → 容器内彩虹宝石达到门槛 → 执行效果 → 消耗 1 颗 → 说话反馈
--- ⭐ 5.6.5 重排：紫=堆叠×2（原橙）；橙=修复至100%（新鲜度+装备，和绿眼一样）；
---   黄=复制包裹×6（空间不够少复制，复制≥1 个就消耗）。
--- ====================================================================
 local function ConsumeOneGem(container, gem_slot)
   local gem = container:GetItemInSlot(gem_slot)
   if gem == nil then return end
   local st = gem.components.stackable
   if st ~= nil and st:StackSize() > 1 then
-    -- ⚠️ 不能整堆 RemoveItemBySlot 再 SetStackSize：宝石原上限 40（STACK_SIZE_SMALLITEM），
-    --    堆 >40 时移除会触发 DropOverstackedExcess 把超出的丢地上（隐藏容器位置拿不到）。
-    --    stackable:Get(1) 只分离一颗，原堆减 1，不经过容器移除逻辑。
+    -- ⚠️ 不能整堆 RemoveItemBySlot：宝石原上限 40，堆 >40 会被 DropOverstackedExcess 丢地上
     local one = st:Get(1)
     if one ~= nil then one:Remove() end
   else
-    -- 单颗不涉及超堆，安全移除
     local one = container:RemoveItemBySlot(gem_slot)
     if one ~= nil then one:Remove() end
   end
 end
 
--- ⭐ 2026-11-23：紫/橙/黄三色增强的说话提示暂时关闭（用户要统一给六个空间分配文案）。
---    功能照常执行，只是不说话。后面统一分配时把这里改成 true 即可全部恢复。
-local SHOW_GEM_POWER_SAY = false
-local function SayGemPower(doer, text)
-  if not SHOW_GEM_POWER_SAY then return end
-  if doer and doer.components.talker then doer.components.talker:Say(text) end
-end
-
-local function MakeGemPowerBtn(min_gems, effect_fn, say_text)
-  return function(inst, doer)
-    if inst.components.container ~= nil then
-      ArrangeContainerItems(inst) -- 先排序（和蓝眼一致）
-      local container = inst.components.container
-      local gem_total, gem_slot = 0, nil
-      for slot = 1, container:GetNumSlots() do
-        local item = container:GetItemInSlot(slot)
-        if item and item.prefab == "opalpreciousgem" then
-          gem_total = gem_total + (item.components.stackable and item.components.stackable:StackSize() or 1)
-          if gem_slot == nil then gem_slot = slot end
-        end
-      end
-      if gem_total >= min_gems then
-        local ok = effect_fn(container)
-        if ok then
-          ConsumeOneGem(container, gem_slot)
-          SayGemPower(doer, say_text)
-        else
-          SayGemPower(doer, "没有需要处理的物品 󰀐")
-        end
-      else
-        SayGemPower(doer, "需要至少 " .. min_gems .. " 颗彩虹宝石 󰀐")
-      end
-    elseif inst.replica.container ~= nil and not inst.replica.container:IsBusy() then
-      SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
-    end
-  end
-end
-
--- 紫：消耗 16 颗 → 容器内所有可堆叠物 ×2（5.6.5：原橙眼能力挪到紫）
-local purple_power_fn = MakeGemPowerBtn(16, function(container)
+-- 可堆叠物品加成：mode="add" 每堆 +amount；mode="mul" 每堆 ×amount（跳过宝石自身）
+local function BoostStackables(container, mode, amount)
   local did = false
-  for slot = 1, container:GetNumSlots() do
-    local item = container:GetItemInSlot(slot)
+  for i = 1, container:GetNumSlots() do
+    local item = container:GetItemInSlot(i)
     if item and item:IsValid() and item.prefab ~= "opalpreciousgem"
         and item.components.stackable then
-      local old = item.components.stackable:StackSize()
-      item.components.stackable:SetStackSize(old * 2)
-      did = true
-    end
-  end
-  return did
-end, "堆塔翻倍！ 󰀏󰀏󰀏")
-
--- 橙：消耗 16 颗 → 修复至 100%（耐久/燃料/护甲 + 新鲜度全恢复，和绿眼一样）
-local orange_power_fn = MakeGemPowerBtn(16, function(container)
-  local did = false
-  for slot = 1, container:GetNumSlots() do
-    local item = container:GetItemInSlot(slot)
-    if item and item:IsValid() then
-      local repaired = false
-      local c = item.components
-      -- 耐久/燃料/护甲：跳过 ≤0.01% 将毁 和 ≈100% 已满（同 RepairContainerItems）
-      if c.finiteuses then
-        local pct = c.finiteuses:GetPercent()
-        if pct > 0.0001 and pct < 0.9999 then c.finiteuses:SetPercent(1.0); repaired = true end
-      elseif c.fueled then
-        local pct = c.fueled:GetPercent()
-        if pct > 0.0001 and pct < 0.9999 then c.fueled:SetPercent(1.0); repaired = true end
-      elseif c.armor then
-        local pct = c.armor:GetPercent()
-        if pct > 0.0001 and pct < 0.9999 then c.armor:SetPercent(1.0); repaired = true end
-      end
-      -- 新鲜度独立于装备判定：一件物品可同时修装备 + 修食物（和绿眼一致）
-      if c.perishable then
-        local pct = c.perishable:GetPercent()
-        if pct > 0.0001 and pct < 0.9999 then c.perishable:SetPercent(1.0); repaired = true end
-      end
-      if repaired then
-        item:PushEvent("repaired")
+      local st = item.components.stackable
+      local old = st:StackSize()
+      local newsize = (mode == "mul") and (old * amount) or (old + amount)
+      if newsize ~= old then
+        st:SetStackSize(newsize)
         did = true
       end
     end
   end
   return did
-end, "焕然一新！ 󰀏󰀏󰀏")
+end
 
--- 黄：消耗 16 颗 → 复制包裹最多 6 个（空间不够少复制，复制 ≥1 个就消耗宝石）
--- 深度复制 unwrappable.itemdata（和蓝眼复制 bundle 同款，里面物品一起复制）
-local yellow_power_fn = MakeGemPowerBtn(16, function(container)
-  local first_bundle = nil
-  for slot = 1, container:GetNumSlots() do
-    local item = container:GetItemInSlot(slot)
+-- 深度复制第一个包裹（含内部物品），最多 max 份；空间不够就少复制，绝不硬塞。
+local function CopyBundles(container, max)
+  local first = nil
+  for i = 1, container:GetNumSlots() do
+    local item = container:GetItemInSlot(i)
     if item and item:IsValid() and item:HasTag("bundle")
         and item.components.unwrappable and item.components.unwrappable.itemdata then
-      first_bundle = item
+      first = item
       break
     end
   end
-  if first_bundle == nil then return false end
+  if first == nil then return 0 end
 
   local copied = 0
-  for _ = 1, 6 do
-    -- 每次重新问「还能再放一个吗」：空间不够就少复制，绝不硬塞
-    if container:CanAcceptCount(first_bundle, 1) <= 0 then break end
-    local copy = SpawnPrefab(first_bundle.prefab)
+  for _ = 1, max do
+    if container:CanAcceptCount(first, 1) <= 0 then break end
+    local copy = SpawnPrefab(first.prefab)
     if copy == nil then break end
-    local src = first_bundle.components.unwrappable
+    local src = first.components.unwrappable
     if src.itemdata and copy.components.unwrappable then
       local itemdata_copy = {}
-      for i, v in ipairs(src.itemdata) do
-        itemdata_copy[i] = deepcopy(v)
-      end
+      for k, v in ipairs(src.itemdata) do itemdata_copy[k] = deepcopy(v) end
       copy.components.unwrappable.itemdata = itemdata_copy
       copy.components.unwrappable.origin = src.origin
-      -- 更新 bundle 外观（大小/图标匹配内部物品数量）
       if copy.components.unwrappable.onwrappedfn then
         copy.components.unwrappable.onwrappedfn(copy, #itemdata_copy)
       end
@@ -2481,8 +2405,64 @@ local yellow_power_fn = MakeGemPowerBtn(16, function(container)
     container:GiveItem(copy)
     copied = copied + 1
   end
-  return copied > 0
-end, "礼尚往来 ×6！ 󰀏󰀏󰀏")
+  return copied
+end
+
+local SHOW_GEM_POWER_SAY = false
+local function SayGemPower(doer, text)
+  if not SHOW_GEM_POWER_SAY then return end
+  if doer and doer.components.talker then doer.components.talker:Say(text) end
+end
+
+-- skip_arrange=true：绿/红按钮已在 btn_fn 里做过 DoSortAndRepair，别重复整理。
+local function MakeGemPowerBtn(effect_fn, say_text, skip_arrange)
+  return function(inst, doer)
+    if inst.components.container ~= nil then
+      if not skip_arrange then ArrangeContainerItems(inst) end
+      local container = inst.components.container
+      local total, gem_slot = ScanGems(container)
+      if total >= GEM_MIN then
+        if effect_fn(container) then
+          ConsumeOneGem(container, gem_slot)
+          SayGemPower(doer, say_text)
+        else
+          SayGemPower(doer, "没有需要处理的物品 󰀐")
+        end
+      else
+        SayGemPower(doer, "需要至少 " .. GEM_MIN .. " 颗彩虹宝石 󰀐")
+      end
+    elseif inst.replica.container ~= nil and not inst.replica.container:IsBusy() then
+      SendRPCToServer(RPC.DoWidgetButtonAction, nil, inst, nil)
+    end
+  end
+end
+
+-- 四色统一效果：修复至100% + 复制包裹最多6个
+local function CommonGemEffect(container)
+  local fixed = RepairAllInContainer(container)
+  local copied = CopyBundles(container, COPY_MAX)
+  return fixed or copied > 0
+end
+
+local common_gem_power_fn = MakeGemPowerBtn(CommonGemEffect, "焕然一新 + 礼尚往来 󰀏󰀏󰀏")
+local hslot_btn_fn = common_gem_power_fn    -- 蓝
+local purple_power_fn = common_gem_power_fn -- 紫
+local orange_power_fn = common_gem_power_fn -- 橙
+local yellow_power_fn = common_gem_power_fn -- 黄
+
+-- 绿眼：基础修复100%已在 btn_fn 做；宝石再叠加 可堆叠+16 + 复制最多6个
+gem_green_btn_fn = MakeGemPowerBtn(function(container)
+  local boosted = BoostStackables(container, "add", 16)
+  local copied = CopyBundles(container, COPY_MAX)
+  return boosted or copied > 0
+end, "堆塔+16 + 礼尚往来 󰀏󰀏󰀏", true)
+
+-- 红眼：基础降级6%已在 btn_fn 做；宝石再叠加 可堆叠×2 + 复制最多6个
+gem_red_btn_fn = MakeGemPowerBtn(function(container)
+  local boosted = BoostStackables(container, "mul", 2)
+  local copied = CopyBundles(container, COPY_MAX)
+  return boosted or copied > 0
+end, "堆塔翻倍 + 礼尚往来 󰀏󰀏󰀏", true)
 
 local GEM_POWER_BTN_FN = {
   purple_fish_box = purple_power_fn,

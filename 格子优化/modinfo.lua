@@ -47,7 +47,7 @@ end
 
 --  基础信息
 name = en_zh("H-SLOT", "H-无限格子")
-version = "5.7"
+version = "5.8"
 description = en_zh("V" .. version .. "\n" .. [[
 󰀏 Your backpack wants a bigger home!
 

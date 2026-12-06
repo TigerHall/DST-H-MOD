@@ -314,11 +314,14 @@ end
 -- ⭐ 5.6.4：物品「新旧/耐久」稳定排序键（0~1，越新越大）。
 -- 同名物品（如 10 把耐久不同的镐子）只按 prefab 排时顺序不固定 —— 每次刷新
 -- GUID 顺序/取出顺序都会变。追加这个固有属性作为第二排序键后顺序稳定。
--- 官方 itemtile.lua:397-407 客户端就是从 item.components 读这些百分比，可读。
+-- ⚠️ 5.6.7 重要：官方 itemtile.lua:394 的 `if self.ismastersim` 才是读 components
+-- 的分支 —— 即【只有主机】有真实 components。客机耐久靠 percentusedchange 事件推送，
+-- 这里读不到 components → 返回 0，同名物品顺序退回 GUID 兜底（GUID 恒定仍稳定）。
+-- 数量排序才是用户要的两种模式，耐久只做「主机上新的在前」的锦上添花。
 local function DurabilityOf(item)
     if item == nil then return 0 end
     local c = item.components
-    if c == nil then return 0 end
+    if c == nil then return 0 end -- 客机无真实 components，正常退化
     if c.finiteuses ~= nil then return c.finiteuses:GetPercent() or 0 end
     if c.armor ~= nil then return c.armor:GetPercent() or 0 end
     if c.fueled ~= nil then return c.fueled:GetPercent() or 0 end
@@ -638,6 +641,15 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
     }))
     self.scrolllist:SetPosition(0, 0)
 
+    -- ⭐ 5.7.2：数据未到时的加载动画 —— 复用官方 playerbadge 的旋转圆圈
+    -- （images/avatars.xml::loading_indicator.tex + Widget:RotateTo 0→-360 循环）。
+    -- 放在网格正中央、SetClickable(false) 不抢拖动/格子点击；数据一到就 CancelRotateTo+Hide。
+    self.loading_icon = self:AddChild(Image("images/avatars.xml", "loading_indicator.tex"))
+    self.loading_icon:SetPosition(0, GRID_Y)
+    self.loading_icon:SetScale(1.6)
+    self.loading_icon:SetClickable(false)
+    self.loading_icon:Hide()
+
     -- 底部按钮：用官方 carny 系列贴图（简易存储/官方弹窗底部那套），
     -- 图标取自 DST 字体（背包 = 整理，黑洞 = 关闭），不再带任何文字。
     local function MakeBottomButton(icon, x, cb)
@@ -770,9 +782,31 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
     self:StartUpdating()
 end)
 
+-- ⭐ 5.7.2：官方加载旋转圆圈（playerbadge.lua:117 同款写法）。
+-- 只显示到第一批真实数据落地，之后 CancelRotateTo 收掉，不常驻占用 uianim。
+function HslotVaultList:StartLoading()
+    if self.loading_icon == nil or self._loading then return end
+    self._loading = true
+    self.loading_icon:Show()
+    local function dorotate()
+        if not self._loading then return end
+        self.loading_icon:RotateTo(0, -360, 1, dorotate)
+    end
+    self.loading_icon:CancelRotateTo()
+    dorotate()
+end
+
+function HslotVaultList:StopLoading()
+    self._loading = false
+    if self.loading_icon == nil then return end
+    self.loading_icon:CancelRotateTo()
+    self.loading_icon:Hide()
+end
+
 -- ⭐ 5.6.4：延迟数据渲染 —— UI（面板/按钮/空格子框架）先可见，真实数据下一帧再灌。
--- 空 data（item=nil）经 VaultApply 会 cell:Show() 画出空格子框，正是「先画格子轮廓」。
+-- ⭐ 5.7.2：空框架期间叠官方旋转加载圈，避免用户把「空界面」误当成没东西。
 function HslotVaultList:_RefreshDeferred()
+    self:StartLoading()
     local numslots = self.container ~= nil and self.container:GetNumSlots() or 0
     if numslots > 0 then
         local skeleton = {}
@@ -784,9 +818,13 @@ function HslotVaultList:_RefreshDeferred()
     end
     -- 下一帧：读 netvar 建镜像 + 灌真实数据（事件驱动刷新会自动跟上后续变动）
     self.inst:DoTaskInTime(0, function()
-        if not self.inst:IsValid() or self.container == nil then return end
+        if not self.inst:IsValid() or self.container == nil then
+            self:StopLoading()
+            return
+        end
         self:_RebuildMirror()
         self:RefreshData(true) -- 首次灌数据，绕过数据指纹门禁
+        self:StopLoading()     -- 数据到位 → 收起加载圈
     end)
 end
 
@@ -1168,31 +1206,28 @@ function HslotVaultList:SortDisplayLocal()
         local slot = (guid ~= nil) and self._guid_slot[guid] or nil
         local item = slot ~= nil and items[slot] or nil
         if item ~= nil then
-            local stack = item.components.stackable
+            -- ⭐ 5.6.7：数量必须走 replica —— 客机(客户端)物品实体只有 replica，
+            -- 没有真实 components；用 item.components.stackable 时 qty 恒为 1，
+            -- 数量排序在客机完全失效（本地主机测试正常，线上连服就废）。
+            -- 官方 itemtile.lua:392 客户端也是读 replica.stackable:StackSize()。
             order[#order + 1] = {
                 guid = guid,
                 prefab = item.prefab or "",
-                qty = (stack ~= nil and stack.stacksize) or 1,
-                dur = DurabilityOf(item),
+                qty = StackOf(item),   -- replica.stackable:StackSize()（两端通用）
             }
         end
     end
     local mode = self.sortmode or SORT_ALPHA
+    -- ⭐ 5.7.2：线上同名乱序的根因是中间键（耐久客机恒 0 / 数量变动）让比较结果浮动。
+    -- 现在只保留「物品名 → 唯一 GUID」两条铁律；数量模式仅在第一位插数量降序。
     table.sort(order, function(a, b)
-        local result = nil
-        if mode == SORT_QTY then
-            -- 数量降序 → prefab → 耐久降序 → GUID
-            if a.qty ~= b.qty then result = a.qty > b.qty end
-            if result == nil and a.prefab ~= b.prefab then result = a.prefab < b.prefab end
-        else
-            -- ID/名字序：prefab → 耐久降序 → 数量降序 → GUID
-            if a.prefab ~= b.prefab then result = a.prefab < b.prefab end
-            if result == nil and a.dur ~= b.dur then result = a.dur > b.dur end
-            if result == nil and a.qty ~= b.qty then result = a.qty > b.qty end
+        if mode == SORT_QTY and a.qty ~= b.qty then
+            return a.qty > b.qty
         end
-        if result == nil then result = a.dur > b.dur end
-        if result == nil then result = a.guid < b.guid end
-        return result
+        if a.prefab ~= b.prefab then
+            return a.prefab < b.prefab
+        end
+        return (a.guid or 0) < (b.guid or 0)
     end)
     self._display_guids = {}
     self._display_set = {}
@@ -1637,6 +1672,7 @@ function HslotVaultList:OnDestroy()
     end
     self:StopFlash()
     self:StopCellFlash()
+    self:StopLoading()
     self:EndDrag()
     if self._mousebtn ~= nil then
         self._mousebtn:Remove()
