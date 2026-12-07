@@ -1619,6 +1619,8 @@ Assets                           = {
   Asset("ATLAS", "images/inventoryimages/heh.xml"),
   -- 六色宝石弹道复用官方 staff_projectile 动画，只换 MultColour
   Asset("ANIM", "anim/staff_projectile.zip"),
+  -- ⭐ 6.8.10：手杖格子彩虹边框——移植欧皇模拟器单机版 3.92 的预渲染动画
+  Asset("ANIM", "anim/rainbow_tile.zip"),
   -- Asset("SHADER", "shaders/myshader.ksh")
 }
 
@@ -4467,6 +4469,28 @@ if not GLOBAL.TheNet:IsDedicated() then
     self._cane_label:SetPosition(26, -22, 0)  -- 6.2.2：移到最右（原开/关文字位）
     self._cane_label:Hide()
 
+    -- ⭐ 6.8.10 起：格子彩虹边框——rainbow_tile.zip 预渲染动画图集
+    --   动画是我们自己重绘的（6.8.11~6.8.16）：闭合圆角矩形彩虹渐变环（中间掏空）
+    --   + 一段以 3 倍速扫过不同色域的白色高光带（6.8.14 补高光、6.8.16 白光独立转速）。
+    --   用官方 Mod Tools 生成（TextureConverter --format argb 无损 + 本机 Python 按真实 UV
+    --   绘制 60 帧），纯 RGBA、清晰不糊；生成器在项目根 tools/animation/（非 mod 目录），
+    --   流程详见饥荒模组专家技能 references/official_animation_pipeline.md。
+    --   单机版 3.92 只作参考：借它的 BUILD v6/ANIM v4 动画格式（与 DST 联机版一致，
+    --   替换 atlas-0.tex 即可）和挂载代码（modmain_iai.lua:257-266 的 SetBank/SetBuild/
+    --   PlayAnimation idle 循环/SetDeltaTimeMultiplier 1.5/SetClickable false）。
+    --   显隐由手杖开关控制。
+    local UIAnim = GLOBAL.require("widgets/uianim")
+    local border_fx = self:AddChild(UIAnim())
+    border_fx:GetAnimState():SetBank("rainbow_tile")
+    border_fx:GetAnimState():SetBuild("rainbow_tile")
+    border_fx:GetAnimState():PlayAnimation("idle", true)
+    border_fx:GetAnimState():SetDeltaTimeMultiplier(1.5)
+    border_fx:SetClickable(false)
+    border_fx:Hide()
+    self._cane_border_fx = border_fx
+    -- 动画 AddChild 在顶层，会盖住先创建的灯泡标签 → 移到最前（同单机版 percent:MoveToFront）
+    if self._cane_label then self._cane_label:MoveToFront() end
+
     -- 文字跑马灯动画（HueToRGB 色相循环）
     local color_cycle_time = 0
     local color_task = nil
@@ -4495,8 +4519,10 @@ if not GLOBAL.TheNet:IsDedicated() then
         local hue = color_cycle_time * 2 * math.pi / COLOR_CYCLE_SPEED
         local cr, cg, cb = HueToRGB(hue)
 
-        -- 图标着色（混入白色提亮暗色图标：40%颜色+60%白底）
-        self.image:SetTint(cr * 0.4 + 0.6, cg * 0.4 + 0.6, cb * 0.4 + 0.6, 1)
+        -- ⭐ 6.8.2：图标不再染色（原 SetTint 混白对暗图仍不明显、还和边框重影）
+        --   炫彩只走边框跑马灯；cr/cg/cb 仍供下方文字着色使用。
+
+        -- ⭐ 6.8.10：边框彩虹流动由 rainbow_tile 动画自带（无需代码逐段上色）
 
         -- 文字着色（仅当文字可见时）
         if self._cane_label and self._cane_label.shown then
@@ -4531,11 +4557,13 @@ if not GLOBAL.TheNet:IsDedicated() then
       if is_on then
         -- 图标着色 + 文字颜色（受 enable_light_fx 控制）
         if config.enable_light_fx then
-          self.image:SetTint(0.4, 1, 0.4, 1) -- 初始绿色，跑马灯会接管
+          self.image:SetTint(1, 1, 1, 1) -- ⭐ 6.8.2：图标不再染色，避免暗图看不清/重影
           StartColorCycle()
+          if self._cane_border_fx then self._cane_border_fx:Show() end
         else
           self.image:SetTint(1, 1, 1, 1)
           StopColorCycle()
+          if self._cane_border_fx then self._cane_border_fx:Hide() end
         end
         -- 灯泡（受 cane_icon_text 控制）：开=亮，只保留灯泡不再加「开」字
         if config.cane_icon_text then
@@ -4552,6 +4580,7 @@ if not GLOBAL.TheNet:IsDedicated() then
       else
         self.image:SetTint(1, 1, 1, 1)
         StopColorCycle()
+        if self._cane_border_fx then self._cane_border_fx:Hide() end
         -- 6.2.2：关了就完全不显示灯泡（不再留暗色字形）
         self._cane_label:Hide()
       end

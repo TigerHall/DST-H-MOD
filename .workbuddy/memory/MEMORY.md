@@ -25,6 +25,13 @@
 
 ## 项目结构
 - GitHub ↔ DST `mods/` 用 `mklink /J` 联接，改即同步
+- **⭐ mod 目录保持干净（用户强制）**：Steam 创意工坊上传会打包整个 mod 文件夹。
+  生成器/脚本/预览图/中间产物/zip 备份**一律不放 mod 目录**，统一放项目根通用工具区
+  `tools/animation/`（动画图集相关：make_rainbow_border.py、OFFICIAL_TOOLS_EXPERIENCE.md、
+  rainbow_out/、backups/）。mod 目录只留游戏实际加载的资源（anim/*.zip、images/、scripts/、modinfo/modmain）。
+  hcane 已于 6.8.16 后把 tools/ 与 anim/*.bak 全部抽离到 `tools/animation/`。
+- **官方工具做动画图集**：流程/参数/UV 提取/Python vs CSS 结论见技能
+  `references/official_animation_pipeline.md`（三副本同步），做动画前先读。
 - 模块：`hcane`=行走手杖 | `hslot`=格子优化 | `hfood`=零食 | `htree`=水中木 | `htable`=茶几 | `hpack`=背包 | `hh`=实验 | `hreturn`=离线回收 | `hpaper`=制图桌回收
 - 代码风格：`AddPrefabPostInit`+闭包、`local config={...}`、定时任务 `onremove` 清理
 - 配置项仅 Boolean（`addConfig()`）/ Multi-option（`options`）；改配置必升 version

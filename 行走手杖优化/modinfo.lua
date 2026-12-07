@@ -49,7 +49,7 @@ end
 
 --  基础信息
 name = L and "H-Cane Enhancement" or "H-手杖强化"
-version = "6.8"
+version = "6.9"
 description =
     L and
     ("V" .. version .. "\n" .. [[

@@ -37,8 +37,8 @@ local function InitEnvelope()
   table.insert(envs, { 1, IntColour(last[1], last[2], last[3], 0) })
   EnvelopeManager:AddColourEnvelope(COLOUR_ENVELOPE_NAME, envs)
 
-  -- 原始 .45 为基础 ×1.25 → .56
-  local shadow_max_scale = .56
+  -- 6.8.5：粒子再放大、数量再减少
+  local shadow_max_scale = 1.2
   EnvelopeManager:AddVector2Envelope(
     SCALE_ENVELOPE_NAME,
     {
@@ -114,13 +114,14 @@ local function fn()
 
   local tick_time = TheSim:GetTickTime()
 
-  local sparkle_desired_pps_low = 2
-  local sparkle_desired_pps_high = 5
+  -- 6.8.5：再减少发射量（原 2/5）
+  local sparkle_desired_pps_low = 1
+  local sparkle_desired_pps_high = 2
   local low_per_tick = sparkle_desired_pps_low * tick_time
   local high_per_tick = sparkle_desired_pps_high * tick_time
   local num_to_emit = 0
 
-  local sphere_emitter = CreateSphereEmitter(.2)
+  local sphere_emitter = CreateSphereEmitter(.14) -- 6.8.5：范围更集中（原 .2）
   inst.last_pos = inst:GetPosition()
 
   EmitterManager:AddEmitter(inst, nil, function()
