@@ -41,6 +41,12 @@
 - **遇到未知物品中文名先查 `references/dst-item-names.md`**（grep 中文找 key / grep key 找中文），不要猜；已写进专家定义 + 三份 SKILL.md
 - 三副本：用户级主库 / 市场包 `my-experts/plugins/dst-mod-expert/skills/` / 缓存 `plugins/cache/my-experts/dst-mod-expert/1.0.0/skills/`
 - 专家 `dst-mod-expert`：`~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/`，左侧「专家」入口
+- **专家包版本管理**（参照 doc-studio 的「专家团更新与导出避坑」skill）：`dst-mod-expert` 现有 skill
+  「专家包版本管理与上传避坑」（专家自身 2.0.0，2026-12-07 从 1.0.0 major 升版新增）。
+  铁律：改权威源→升 plugin.json 版本（新增 skill=major）→README 版本表加行→全量同步 cache 新版本目录
+  （md5 核对）→validate→register→package→核验 zip。新增 skill 必须登记 plugin.json 的 skills 数组。
+  平台质检扫描文档里的 `.js`/`.css` 资源引用要求真实存在（本地 validate 不查这项）；`.py` 命令名不受此限。
+  权威源只改 marketplaces/my-experts，cache 同步到 `plugins/cache/my-experts/dst-mod-expert/<版本>/`。
 - **崩溃排查**：报崩溃先跑 `python scripts/log_triage.py [--mod hslot] [--all]` 切最近一轮会话，别修已修复的旧 bug
 - 日志两处：`client_log.txt` + `backup/client_log/client_log_<时间戳>.txt`（DST 启动归档上一份）；专用服务器 `Cluster_N/Master|Caves/server_log.txt`；本地开服另有 `~/Documents/Klei/DoNotStarveTogether/{master,caves}_server_log.txt`（掉线先查 caves 日志，客户端可能零报错）
 - 官方源码更新：`scripts/update_official_source.py`（CRC 比对 scripts.zip，只同步 .lua，自动备份/回滚）
