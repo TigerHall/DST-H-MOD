@@ -113,7 +113,8 @@ on-disk `modinfo.lua` before interpreting any diagnostic output.
        （受 config 开关控制的，如 `vault_debug`）。
      - 目的：出 bug 时能直接从日志还原执行链路，不用回头补 log 再重跑一轮。
 6. Add config options to modinfo.lua (increment version!)
-7. Test in-game
+7. Choose the LOWEST sufficient evidence tier for the change and test there —
+   see `references/verification-ladder.md`. Static lint alone proves no API correctness.
 
 ### 2. Debugging
 
@@ -131,6 +132,19 @@ on-disk `modinfo.lua` before interpreting any diagnostic output.
    - `print(TheSim:FindEntities(0,0,0,9999,{"tag"}))` — find entities by tag
 4. Client/server mismatch? Check if the code runs in the correct context
 5. UI not updating? See "ChangeImageName not refreshing" pitfall
+
+### 2.5 ⭐ 验证等级（按行为选证据，不过度验证）
+
+先判断改动是否真的解决问题、是否易维护，再按行为选最低足够的一级；覆盖正常入口 + 关键边界即可交付。
+完整阶梯（源码 → 静态 → Lua 合约 → 专服启动 → 专服定向行为 → 独立客户端+专服 → 视听）
+及各级「能证明 / 不能替代」见 `references/verification-ladder.md`。
+
+- 纯规则/数值 → Lua 合约级；prefab 注册/资源 → 至少专服启动级。
+- 服务端 RPC / 存档 → 专服定向行为 + **实际保存并重启隔离存档**（手调 OnSave/OnLoad 只算合约）。
+- UI / 操作手感 → 独立客户端 + 主机/专服；视听只对测过的分辨率/设备负责。
+- 无头专服：`dontstarve_dedicated_server_nullrenderer_x64 -console -cluster <cluster> -shard Master`；
+  固定命令模板在 `scripts/dedicated_test_commands.txt`，启动模板在 `scripts/dedicated_test_template.bat` / `.sh`。
+- Windows 下 stdin 管道喂命令**先实测**，不行就在 `-console` 窗口逐行粘贴；隔离存档，用户存档目录只读。
 
 ### 3. UI Modification
 
@@ -172,6 +186,13 @@ about DST's strict mode, UI rendering, networking, and component behaviors.
 
 Search patterns: "nil", "strict", "UI", "icon", "network", "dirty", "finite",
 "locale", "globalmapicon", "tag"
+
+### references/verification-ladder.md
+
+⭐ 7 级证据阶梯（源码 → 静态 → Lua 合约 → 专服启动 → 专服定向行为 → 独立客户端+专服 → 视听），
+每级「能证明 / 不能替代」+ DST 落地做法 + 选级原则。存档要实际保存重启隔离存档；
+死亡/SG 测试先排夹具错误。配套 `scripts/dedicated_test_template.bat` / `.sh` /
+`dedicated_test_commands.txt` 是无头专服与固定控制台命令模板（Windows stdin 管道需实测）。
 
 ### references/large_container_ui.md
 

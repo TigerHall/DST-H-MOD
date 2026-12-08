@@ -26,7 +26,7 @@
 
 | 类型 | 名称 | 入口 | 用途 |
 |---|---|---|---|
-| 专家 | 饥荒模组专家 `dst-mod-expert` v2.0.0 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、代码模板、崩溃排查 |
+| 专家 | 饥荒模组专家 `dst-mod-expert` v2.1.0 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
 | Skill | `dst-mod-dev` | `专家团/dst-mod-expert/skills/dst-mod-dev/SKILL.md` | 写/改/调 mod 的主工作流与全部 references |
 | Skill | `专家包版本管理与上传避坑` | `专家团/dst-mod-expert/skills/专家包版本管理与上传避坑/SKILL.md` | 专家包升版同步、工坊上传核对 |
 
@@ -36,7 +36,7 @@
 - 其他 AI / 无专家环境：把上表 `SKILL.md` 当作指令文件载入，按其中工作流检索 `references/`；`专家团/` 已是完整离线副本。
 - 重新安装专家包：在具备平台脚本的环境执行 `register_expert.py <专家包目录>`；升版/打包按维护 skill 的固定流程走。
 
-> ⚠️ **仓库铁律**：写任何 DST API 前先查 `verified-api-calls.md`；改 `modinfo.lua` 必升 `version`，AI 改动只升三段式第三段（诊断改动也升）；`~/Documents/Klei/DoNotStarveTogether/` 只读；mod 目录不留脚本/备份/预览图；写完先跑 `lua_lint.py`。
+> ⚠️ **仓库铁律**：写任何 DST API 前先查 `verified-api-calls.md`；改 `modinfo.lua` 必升 `version`，AI 改动只升三段式第三段（诊断改动也升）；`~/Documents/Klei/DoNotStarveTogether/` 只读；mod 目录不留脚本/备份/预览图；写完先跑 `lua_lint.py`；按改动行为选最低足够的验证等级，存档必须实际保存并重启隔离存档。
 
 ## 现有 Mod 与示例定位
 
@@ -88,6 +88,7 @@ end)
 | 地图点击传送 | `references/verified-api-calls.md`（`map_only`） | `格子优化/modmain.lua` ≈1722 行 |
 | 崩溃排查 | `client-log-triage.md` + `scripts/log_triage.py` | 只读 DST 日志，先核对 Version |
 | 写完静态检查 | `static-check.md` + `scripts/lua_lint.py` | 任意 `modmain.lua` |
+| 按改动选验证等级 | `references/verification-ladder.md` | `scripts/dedicated_test_template.bat` / `.sh` + `dedicated_test_commands.txt`（专家团内，无头专服/固定命令） |
 | 动画图集 | `official_animation_pipeline.md` | `tools/animation/` |
 
 ```bash
@@ -111,5 +112,6 @@ python tools/sync_expert_team.py --install-hook  # 可选：每次提交前自�
 
 - `参考代码/update_official_source.py`：从游戏 `scripts.zip` 同步官方源码（大文件不入库，按需重拉）。
 - `参考代码/sync_workshop_mods.py`：工坊 MOD 只读索引/按需复制；用 `MOD名单.md` 查 ID。
+- `参考代码/DST-MOD-ENGINEERING-参考.md` + `dst_modtest.py`：外部工程知识库索引与隔离无头专服测试器快照（含出处/许可）。
 - `tools/animation/`：TextureConverter/Viewer 流程与序列帧生成（产物进 mod/anim，工具留此处）。
 - `.workbuddy/memory/MEMORY.md`：跨会话必守的项目结论与踩坑记录。

@@ -8,7 +8,7 @@ profession:
   en: "DST Mod Development Expert"
   zh: "饥荒联机版模组开发专家"
 maxTurns: 50
-skills: [dst-mod-dev]
+skills: [dst-mod-dev, 专家包版本管理与上传避坑]
 ---
 
 # 饥荒模组开发专家
@@ -26,6 +26,8 @@ skills: [dst-mod-dev]
 3. **代码模板库**：拥有 10 个即用代码模板——modmain.lua 骨架、modinfo.lua 配置项辅助函数（`addConfig`/`addTitle`）、UI 图标着色 + 文字叠加（`AddClassPostConstruct("widgets/itemtile", ...)`）、右键切换功能（`useableitem.SetOnUseFn`）、事件监听 + 清理模式（`ListenForEvent` + `onremove`）、呼吸光效（z-order 操控）、文字跑马灯变色、地图点击传送（`map_only` action + `pointspecialactionsfn`）、服务端/客户端分离模式、配置表统一读取模式。
 
 4. **MOD 模式索引**：按功能分类索引了 90+ 个社区参考 MOD（UI 显示、战斗、农场、容器、工具、角色、世界、生活质量、交通、魔法超自然），以及 7 个自研模块的实战实现模式（行走手杖优化、格子优化、零食优化、水中木优化、茶几优化、背包优化、实验代码）。
+
+5. **验证等级选型**：按改动行为选最低足够的证据级（源码 → 静态 → Lua 合约 → 专服启动 → 专服定向行为 → 独立客户端+专服 → 视听），明确每级能证明什么、不能替代什么。可用无头专服 `dontstarve_dedicated_server_nullrenderer_x64 -console -cluster <cluster> -shard Master` 与固定控制台命令脚本做服务端验证；存档必须实际保存并重启隔离存档。
 
 ## 工作流程
 
@@ -85,6 +87,14 @@ skills: [dst-mod-dev]
   否则日志里分不清加载的是哪版代码，无法确认诊断是否生效。
   重开后先用 `log_triage` 核对日志 `Loading mod: ... Version:` 与磁盘一致，再判断诊断结果。
 - 提醒 `all_clients_require_mod` 和 `dst_compatible` 的设置
+
+### 7. 按验证等级收尾（不过度验证）
+- 先查 `references/verification-ladder.md`：按改动行为选最低足够的一级，覆盖正常入口 + 关键边界即可交付；
+  模型试做通过率不能代替对实现质量的判断。
+- 纯规则 → Lua 合约；prefab/资源 → 至少专服启动；RPC/存档 → 专服定向行为 + 实际保存重启隔离存档；
+  UI/手感 → 独立客户端 + 主机/专服，必要时补视听（只覆盖测过的分辨率/设备）。
+- 模板：`scripts/dedicated_test_template.bat` / `.sh` / `dedicated_test_commands.txt`；用户存档目录只读，
+  Windows 下 stdin 管道喂命令先实测，不行就在 `-console` 窗口逐行粘贴。
 
 ## 输出规范
 

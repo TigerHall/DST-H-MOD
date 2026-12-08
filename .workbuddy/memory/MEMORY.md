@@ -72,6 +72,8 @@
 ## 仓库文档 / 专家团镜像（2026-12-08 建立）
 - 根目录 `AGENTS.md`（AI 必读入口）→ `README.md` → `专家团/README.md`（自动生成索引）三级发现链
 - 权威专家包 `~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/` → `tools/sync_expert_team.py` → 仓库 `专家团/dst-mod-expert/`；SHA-256 清单 `.sync_manifest.json`，`--check` 退出码 1=落后
+- 专家包现为 **v2.1.0**（2.0.0→2.1.0 minor）：新增验证等级 `references/verification-ladder.md`（7 级证据阶梯 + DST 落地）与无头/固定命令专服模板 3 个；写/测 mod 按改动行为选最低足够验证级，存档须实际保存并重启隔离存档；Windows 控制台 stdin 管道喂命令尚未实测
+- 专家包 skill 有 2 个（`dst-mod-dev`、`专家包版本管理与上传避坑`），agent frontmatter 已补齐两者声明
 - 改专家包后必须重跑同步；可选 `python tools/sync_expert_team.py --install-hook` 启用 pre-commit 自动同步+暂存（hooksPath=tools/git-hooks，本机尚未启用）
 - `专家团/` 与 `专家团/README.md` 都是生成物，不要手改；README/AGENTS.md 是手写
 

@@ -1,0 +1,16 @@
+-- DST 专服固定验证命令模板（-console）
+-- 用法：Linux 用 tail -n 0 -f 把本文件管道给专服；Windows 在控制台窗口逐行粘贴
+-- 每行一条 Lua 语句；-- 开头是注释。按验证目标取消注释，不要整段无脑执行。
+print("[verify] ismastersim=", TheWorld ~= nil and TheWorld.ismastersim)
+
+-- 生成实体 / 给物品（c_spawn 第三参数 true = 不选中最生成物）
+-- c_spawn("log", 1, true)
+-- c_give("log", 1)
+
+-- 检查选中实体与组件
+-- print(c_sel() ~= nil and c_sel().components ~= nil)
+-- print(#TheSim:FindEntities(0, 0, 0, 30, {"player"}))
+
+-- 存档验证：先保存，确认日志出现保存完成，再关闭（c_shutdown 默认保存，false 不保存）
+-- c_save()
+-- c_shutdown()
