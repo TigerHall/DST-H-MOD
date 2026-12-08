@@ -37,4 +37,6 @@
 - `scripts/check_api.py` — Lua 语法 / Component / Replica 直接调用声明检查
 - `SKILL.md` — 知识库导航与工作顺序
 
-完整仓库因本机网络较慢未整体克隆；需要全文时按上方 URL 获取。
+完整仓库已由用户下载到 `参考代码/dst-mod-engineering-main/`（67MB，589 文件，已加入 `.gitignore`）；
+需要全文时直接查该目录，或按上方 URL 重新获取。专家团 2.2.0 已吸收其中的地图图标与选点契约
+（`references/map-markers-and-selection.md`）。

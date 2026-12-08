@@ -26,7 +26,7 @@
 
 | 类型 | 名称 | 入口 | 用途 |
 |---|---|---|---|
-| 专家 | 饥荒模组专家 `dst-mod-expert` v2.1.1 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
+| 专家 | 饥荒模组专家 `dst-mod-expert` v2.2.0 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
 | Skill | `dst-mod-dev` | `专家团/dst-mod-expert/skills/dst-mod-dev/SKILL.md` | 写/改/调 mod 的主工作流与全部 references |
 | Skill | `专家包版本管理与上传避坑` | `专家团/dst-mod-expert/skills/专家包版本管理与上传避坑/SKILL.md` | 专家包升版同步、工坊上传核对 |
 
@@ -89,6 +89,7 @@ end)
 | 崩溃排查 | `client-log-triage.md` + `scripts/log_triage.py` | 只读 DST 日志，先核对 Version |
 | 写完静态检查 | `static-check.md` + `scripts/lua_lint.py` | 任意 `modmain.lua` |
 | 按改动选验证等级 | `references/verification-ladder.md` | `scripts/dedicated_test_template.bat` / `.sh` + `dedicated_test_commands.txt`（专家团内，无头专服/固定命令） |
+| 地图图标 / 选点 / 光环远近 | `references/map-markers-and-selection.md` | `格子优化/modmain.lua` 悬停光环 + 服务端 `DoMapTeleport` |
 | 动画图集 | `official_animation_pipeline.md` | `tools/animation/` |
 
 ```bash

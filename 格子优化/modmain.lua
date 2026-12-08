@@ -1763,6 +1763,14 @@ end
 -- 现在只做「鼠标悬停时目标上显示一个旋转光效环」——纯客户端自绘，见 MapScreen hook。
 -- 目标自己的地图小图标（MiniMapEntity）照常显示，双击传送照常工作。
 
+-- ⭐ 5.8.1：可传送目标清单的唯一来源（传送判定 + 地图光环共用，避免两份列表漂移）
+local ROOM_KEYWORDS = {
+  "DefaultStart", "CaveStart", "Charlie1", "Balatro", "WormholeGrass",
+  "CaveExit", "ToadstoolArena", "WalledGarden", "AltarRoom", "MooseNest",
+  "AntlionSpawningGround", "MoonbaseOne", "Oasis", "OceanWhirlBigPortal",
+  "DefaultPigking", "DeciduousPond",
+}
+
 -- 服务端传送核心：搜月眼/地标/房间，黑屏过场 + 传送。RPC 和地图动作共用。
 local function DoMapTeleport(player, x, z)
   if not TheWorld.ismastersim then return end
@@ -1839,12 +1847,7 @@ local function DoMapTeleport(player, x, z)
     -- 房间名命中「地图上有图标的常用布景」清单就跳到该房间中心 node.cent。
     -- 用官方 Map:FindNodeAtPoint(x,0,z)（components/map.lua:902）——按多边形精确判定，
     -- 不会「点哪都吸附」。清单只列用户要求、且地图上有图标的布景。
-    local ROOM_KEYWORDS = {
-      "DefaultStart", "CaveStart", "Charlie1", "Balatro", "WormholeGrass",
-      "CaveExit", "ToadstoolArena", "WalledGarden", "AltarRoom", "MooseNest",
-      "AntlionSpawningGround", "MoonbaseOne", "Oasis", "OceanWhirlBigPortal",
-      "DefaultPigking", "DeciduousPond",
-    }
+    -- ROOM_KEYWORDS 已在文件上方 hoist，供传送判定与地图光环列表共用。
     -- 注：绚丽之门(multiplayer_portal)、天体裂隙门(lunarrift_portal)走实体跳转（见上方 LANDMARK_PREFABS），
     -- 它们带 MiniMapEntity 图标，实体位置比房间中心更精确，不需要房间兜底。
     local map = TheWorld.Map
@@ -1892,14 +1895,111 @@ local function DoMapTeleport(player, x, z)
   end)
 end
 
+-- ⭐ 5.8.1：收集服务端可传送目标坐标（与 DoMapTeleport 共用 tag / ROOM_KEYWORDS）
+local function CollectMapTeleportTargets(player)
+  local out = {}
+  if not TheWorld.ismastersim then return out end
+
+  local seen = {}
+  local function AddPoint(x, z)
+    if type(x) ~= "number" or type(z) ~= "number" then return end
+    local key = math.floor(x * 4) .. ":" .. math.floor(z * 4)
+    if seen[key] then return end
+    seen[key] = true
+    out[#out + 1] = { x = x, z = z }
+  end
+
+  local function AddTagged(tag)
+    for _, ent in ipairs(GLOBAL.TheSim:FindEntities(0, 0, 0, 9999, { tag })) do
+      if ent:IsValid() and not (ent.components.inventoryitem ~= nil and ent.components.inventoryitem:IsHeld()) then
+        local ex, _, ez = ent.Transform:GetWorldPosition()
+        AddPoint(ex, ez)
+      end
+    end
+  end
+
+  AddTagged("mooneye")
+  AddTagged(LANDMARK_TAG)
+  AddTagged("prototyper")
+
+  for _, other in ipairs(GLOBAL.AllPlayers or {}) do
+    if other ~= player and other:IsValid() and not other:HasTag("playerghost") then
+      local ex, _, ez = other.Transform:GetWorldPosition()
+      AddPoint(ex, ez)
+    end
+  end
+
+  local topology = TheWorld.topology
+  if topology ~= nil and topology.nodes ~= nil then
+    for i, node in ipairs(topology.nodes) do
+      if node.cent ~= nil then
+        local room_id = topology.ids[i] or ""
+        for _, kw in ipairs(ROOM_KEYWORDS) do
+          if string.find(string.lower(room_id), string.lower(kw), 1, true) then
+            AddPoint(node.cent[1], node.cent[2])
+            break
+          end
+        end
+      end
+    end
+  end
+
+  print(string.format("[hslot][mapfx][--DIAG] collect targets=%d", #out))
+  return out
+end
+
+-- 控制台自检：c_hslot_mapfx_targets() 打印服务端目标数（专服/本地房通用）
+if GLOBAL.TheWorld.ismastersim then
+  GLOBAL.c_hslot_mapfx_targets = function()
+    local list = CollectMapTeleportTargets(GLOBAL.ThePlayer)
+    print(string.format("[hslot][mapfx] console targets=%d", #list))
+    return list
+  end
+end
+
 -- RPC：兼容原有地图双击
 AddModRPCHandler("hslot_mooneye", "teleport_to_eye", function(player, x, z)
   DoMapTeleport(player, x, z)
 end)
 
+-- ⭐ 5.8.1：地图打开时客户端请求权威目标列表，服务端回传坐标串（光环不再依赖客户端实体可见性）
+local _map_targets_rpc = nil
+AddModRPCHandler("hslot_mooneye", "request_map_targets", function(player)
+  if not TheWorld.ismastersim then return end
+  local list = CollectMapTeleportTargets(player)
+  local parts = {}
+  for _, t in ipairs(list) do
+    parts[#parts + 1] = string.format("%.2f,%.2f;", t.x, t.z)
+  end
+  local encoded = table.concat(parts)
+  if _map_targets_rpc == nil then
+    _map_targets_rpc = GetClientModRPC("hslot_mooneye", "map_targets") or false
+  end
+  if _map_targets_rpc then
+    SendModRPCToClient(_map_targets_rpc, player, encoded)
+    print(string.format("[hslot][mapfx][--DIAG] sent bytes=%d", #encoded))
+  end
+end)
+
 
 -- 客户端：左键双击触发传送（防拖拽误触）
 if not GLOBAL.TheNet:IsDedicated() then
+  -- ⭐ 5.8.1：服务端下发的可传送坐标列表（地图光环唯一数据源）
+  local map_targets = {}
+  if AddClientModRPCHandler ~= nil then
+    AddClientModRPCHandler("hslot_mooneye", "map_targets", function(encoded)
+      map_targets = {}
+      if type(encoded) ~= "string" then return end
+      for a, b in encoded:gmatch("([^,;]+),([^,;]+)") do
+        local x, z = tonumber(a), tonumber(b)
+        if x ~= nil and z ~= nil then
+          map_targets[#map_targets + 1] = { x = x, z = z }
+        end
+      end
+      print(string.format("[hslot][mapfx][--DIAG] recv targets=%d", #map_targets))
+    end)
+  end
+
   -- 注：黑屏/渐显过场已由服务端在 teleport_to_eye handler 里通过 player:ScreenFade 驱动
   -- （set player_classified.fadetime net var，客户端自动接收）。客户端玩家实体没有 ScreenFade 方法，
   -- 切勿在客户端调用 ThePlayer:ScreenFade（会报 nil 错误）。
@@ -1972,40 +2072,20 @@ if not GLOBAL.TheNet:IsDedicated() then
   -- ═══════════════════════════════════════════════════════
   -- ⭐ 地图悬停旋转光环（纯自绘，极简）：
   -- 不碰官方 staticdecorations / GlobalMapIconsDB / map action（那套深度 hook 易报错）。
-  -- 只做一件事：鼠标悬停到可传送实体附近时，在它头上显示一个官方 vault 同款旋转光环，
+  -- 5.8.1 起目标不再来自客户端 FindEntities 真实实体（远处实体不在客户端 sim），
+  -- 而是服务端下发的权威坐标列表；光环与双击传送共用同一份目标清单。
   -- 移开就隐藏。目标自己的地图小图标（MiniMapEntity）照常显示，双击传送照常工作。
   -- ═══════════════════════════════════════════════════════
   local UIAnim = GLOBAL.require("widgets/uianim")
-  local TELEPORT_FX_PREFABS = {
-    purplemooneye = true,
-    bluemooneye = true,
-    redmooneye = true,
-    orangemooneye = true,
-    yellowmooneye = true,
-    greenmooneye = true,
-    sentryward = true,
-    moondial = true,
-    townportal = true,
-    chester_eyebone = true,
-    hutch_fishbowl = true,
-    pigking = true,
-    statueglommer = true,
-    statuemaxwell = true,
-    moonbase = true,
-    oasislake = true,
-    beequeenhive = true,
-    antlion = true,
-    crabking = true,
-    walrus_camp = true,
-    monkeyqueen = true,
-    cave_entrance = true,
-    multiplayer_portal = true,
-    lunarrift_portal = true,
-    wormhole = true,
-  }
 
   AddClassPostConstruct("screens/mapscreen", function(self)
     if not config.map_teleport_fx then return end
+
+    -- ⭐ 5.8.1：每次打开地图向服务端要一次权威目标坐标（远处实体不在客户端 sim）
+    if GLOBAL.MOD_RPC ~= nil and GLOBAL.MOD_RPC["hslot_mooneye"] ~= nil then
+      GLOBAL.SendModRPCToServer(GLOBAL.MOD_RPC["hslot_mooneye"]["request_map_targets"])
+      print("[hslot][mapfx][--DIAG] request map targets")
+    end
 
     -- 自绘旋转光环（复用官方 vault 地图高亮动画：proximity_pre → proximity_loop）
     -- ⚠️ 必须挂到 self.decorationrootstatic（官方 decoration 的父级），它的父级 decorationroot
@@ -2032,20 +2112,19 @@ if not GLOBAL.TheNet:IsDedicated() then
       local mp = self:WidgetPosToMapPos(wp)
       local wx, wz = self.minimap:MapPosToWorldPos(mp.x, mp.y, 0)
 
-      -- 找鼠标附近的可传送实体（按 prefab 名，不依赖自定义 tag 同步）
-      local best, best_d = nil, math.huge
-      for _, ent in ipairs(GLOBAL.TheSim:FindEntities(wx, 0, wz, 18, nil, { "FX", "NOCLICK" })) do
-        if ent:IsValid() and TELEPORT_FX_PREFABS[ent.prefab] then
-          local ex, _, ez = ent.Transform:GetWorldPosition()
-          local d = (ex - wx) ^ 2 + (ez - wz) ^ 2
-          if d < best_d then best_d, best = d, ent end
+      -- ⭐ 5.8.1：从服务端下发的权威坐标列表里找最近目标（远处依然能显示）
+      local best, best_d, best_key = nil, math.huge, nil
+      for _, t in ipairs(map_targets) do
+        local d = (t.x - wx) ^ 2 + (t.z - wz) ^ 2
+        if d < best_d then
+          best_d, best = d, t
+          best_key = string.format("%.2f:%.2f", t.x, t.z)
         end
       end
 
       -- 目标判定：必须已探索（CanSeePointOnMiniMap）
       if best ~= nil and self.owner ~= nil and self.owner.CanSeePointOnMiniMap then
-        local ex, ey, ez = best.Transform:GetWorldPosition()
-        if not self.owner:CanSeePointOnMiniMap(ex, ey, ez) then best = nil end
+        if not self.owner:CanSeePointOnMiniMap(best.x, 0, best.z) then best = nil end
       end
 
       if best == nil then
@@ -2055,15 +2134,14 @@ if not GLOBAL.TheNet:IsDedicated() then
         return
       end
 
-      -- 换目标才重播动画（同一目标只更新位置，不打断旋转循环）
-      if best ~= cur_target then
+      -- 换目标才重播动画（同一目标只更新位置，不打断旋转循环）；坐标串做稳定 key
+      if best_key ~= cur_target then
         ring:GetAnimState():PlayAnimation("proximity_pre", false)
         ring:GetAnimState():PushAnimation("proximity_loop", true)
-        cur_target = best
+        cur_target = best_key
       end
       -- 光环跟随目标地图位置（官方同款：w,h 取半屏，SetPosition(mx*w, my*h)）
-      local ex, _, ez = best.Transform:GetWorldPosition()
-      local mx, my = self.minimap:WorldPosToMapPos(ex, ez, 0)
+      local mx, my = self.minimap:WorldPosToMapPos(best.x, best.z, 0)
       local w, h = GLOBAL.TheSim:GetScreenSize()
       w, h = w * 0.5, h * 0.5
       ring:SetPosition(mx * w, my * h, 0)

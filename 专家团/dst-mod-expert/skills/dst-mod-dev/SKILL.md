@@ -194,6 +194,12 @@ Search patterns: "nil", "strict", "UI", "icon", "network", "dirty", "finite",
 死亡/SG 测试先排夹具错误。配套 `scripts/dedicated_test_template.bat` / `.sh` /
 `dedicated_test_commands.txt` 是无头专服与固定控制台命令模板（Windows stdin 管道需实测）。
 
+### references/map-markers-and-selection.md
+
+地图图标与选点契约：光标/世界坐标互转、确认只发 X,Z 由服务端复验；长期地图标记由权威端生成
+联网 `globalmapicon`（CLASSIFIED/globalmapicon + 专用 tracker icon tags）。用于诊断「地图悬停光环
+远处消失、但双击传送仍可用」这类**服务端全图能力在、客户端可见性不足**的问题；含三种修法与客户端实测要求。
+
 ### references/large_container_ui.md
 
 End-to-end guide: turning an official large container (numslots > 20) into a

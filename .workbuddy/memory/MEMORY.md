@@ -75,7 +75,7 @@
 - 专家包现为 **v2.1.1**（2.1.0→2.1.1 patch）：新增验证等级 `references/verification-ladder.md`（7 级证据阶梯 + DST 落地）与无头/固定命令专服模板 3 个；`verified-api-calls.md` §102 记录免 token 无头启动。写/测 mod 按改动行为选最低足够验证级，存档须实际保存并重启隔离存档
 - **本机无头测试可用**：`bin64/dontstarve_dedicated_server_nullrenderer_x64.exe -offline -console ...`，必须工作目录 bin64 + `offline_cluster=true` + `dedicated_lan_server=true`；`offline_mode=true` 不够（E_INVALID_TOKEN）。隔离测试器 `参考代码/dst_modtest.py`（来自 dst-mod-engineering，非商业许可）可快照 mod/跑 TEST 断言/自动清理
 - **hslot 160 格根因**：容量与 Lua 正常（实测填满 160 格 ~0.000s）；全局抬 `containers.MAXITEMSLOTS` 到 160 使每个 `container_classified` 的 net_entity 池从 8 变 160（20×），客户端卡顿来自复制结构膨胀，不是 UI；根治需避免全局抬上限
-- 地图传送光环远距离消失：客户端按 prefab 名 `TheSim:FindEntities` 找真实实体，远处实体不在客户端 sim；官方用 must tags `CLASSIFIED/globalmapicon/vaultorbteleportdestinationtrackericon` 的 classified 图标实体（mapscreen.lua:15/1142）
+- 地图传送光环远距离消失：客户端按 prefab 名 `TheSim:FindEntities` 找真实实体，远处实体不在客户端 sim；官方用 must tags `CLASSIFIED/globalmapicon/vaultorbteleportdestinationtrackericon` 的 classified 图标实体（mapscreen.lua:15/1142）。推荐修法是地图打开时服务端下发可传送目标坐标列表，客户端只按坐标画环（顺便消除两份目标清单漂移）；`MiniMapEntity:GetIcon()` 未在 scripts.zip 暴露，别盲写
 - 专家包 skill 有 2 个（`dst-mod-dev`、`专家包版本管理与上传避坑`），agent frontmatter 已补齐两者声明
 - 改专家包后必须重跑同步；可选 `python tools/sync_expert_team.py --install-hook` 启用 pre-commit 自动同步+暂存（hooksPath=tools/git-hooks，本机尚未启用）
 - `专家团/` 与 `专家团/README.md` 都是生成物，不要手改；README/AGENTS.md 是手写

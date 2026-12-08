@@ -7,4 +7,6 @@
 /参考代码/_dst_src_new_*/
 # 外部知识库完整克隆较大，只保留索引与关键脚本快照，需要时按索引里的 URL 重新获取
 /参考代码/dst-mod-engineering/
+# 用户下载的完整知识库快照（67MB），只保留索引与关键脚本快照
+/参考代码/dst-mod-engineering-main/
 /参考代码/dst-mod-engineering-main

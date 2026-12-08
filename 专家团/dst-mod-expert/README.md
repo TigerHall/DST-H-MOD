@@ -10,6 +10,7 @@ Agent 型专家，专注《饥荒联机版》（DST）模组开发：Lua 代码�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 2.2.0 | 2026-12-08 | **minor：新增地图图标与选点参考**。吸收用户下载的 dst-mod-engineering 全文库：`references/map-markers-and-selection.md`（光标/世界坐标互转、确认只发 X,Z 服务端复验、权威端 `globalmapicon` 长期标记与 CLASSIFIED/tracker icon must tags），用于诊断「服务端全图可传送、客户端光环远处消失」，给出三种修法与客户端实测门槛；SKILL resources 接入。 |
 | 2.1.1 | 2026-12-08 | **patch：吸收 dst-mod-engineering 实测结论**。`verified-api-calls.md` §102 记录 Windows 免 token 无头专服启动（`-offline` + `offline_cluster` + `dedicated_lan_server`、工作目录必须 bin64）、TEST 脚本契约、服务端 container 无 GetItems；`pitfalls.md` 新增「全局抬高 MAXITEMSLOTS 把每个容器 netvar 池放大 20×」与无头启动两坑。hslot 160 格实测确认容量与 Lua 逻辑正常，卡顿源于复制结构膨胀。 |
 | 2.1.0 | 2026-12-08 | **minor：新增验证等级与专服测试模板**。`dst-mod-dev` 增加 `references/verification-ladder.md`（7 级证据表：源码/静态/Lua 合约/专服启动/专服定向行为/独立客户端+专服/视听，各级能证明与不能替代、DST 落地映射、选级原则）与 `scripts/dedicated_test_template.bat` / `.sh` / `dedicated_test_commands.txt`（无头专服启动 + 固定控制台命令）。SKILL/agent 工作流接入按行为选级、存档实测重启、用户存档只读；agent frontmatter 补齐两个 skill 声明。 |
 | 2.0.0 | 2026-12-07 | **major：新增「专家包版本管理与上传避坑」skill**。参照长文档编纂台 doc-studio 的同名避坑 skill 建立，含两部分：①专家包版本迭代控制（major/minor/patch 规则、改权威源→升版→同步 cache→validate→register→package 固定流程、平台质检幽灵引用坑、三副本知识库同步）；②DST mod 上传工坊注意事项（mod 目录必须干净、三段式升版、description 规范、上传前核对清单）。沉淀本轮 rainbow_tile 动画重绘与 tools 抽离实战。 |
@@ -28,6 +29,7 @@ Agent 型（单个 AI 专家）
 - 崩溃排查：`scripts/log_triage.py` 切最近一轮会话，只读日志
 - 用官方 Mod Tools 做动画图集：`references/official_animation_pipeline.md`（TextureConverter/TextureViewer、build.bin UV 提取、Python 序列帧）
 - 按改动行为选验证等级（源码/静态/合约/专服/客户端/视听），附无头专服与固定命令模板
+- 地图图标与选点：区分服务端全图能力与客户端可见性，诊断悬停光环远处消失、传送仍可用
 - 专家包自身维护与工坊上传：`skills/专家包版本管理与上传避坑/`
 
 ## 使用示例
