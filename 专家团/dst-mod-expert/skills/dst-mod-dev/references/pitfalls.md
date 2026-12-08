@@ -2868,3 +2868,15 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
 - 正例：控制台命令无条件定义，函数内部先 `if GLOBAL.TheWorld == nil or not GLOBAL.TheWorld.ismastersim then return end`；
   `AddModRPCHandler` 的回调里再判 `TheWorld.ismastersim` 也可以。
 - `lua_lint.py` 只查块/括号配平，查不出这类时序错误；改完必须跑一次专服加载看日志。
+
+## 客户端 RPC handler 只注册在客户端 → 专服 GetClientModRPC 崩服（hslot 5.8.1）
+- 把 `AddClientModRPCHandler(ns, name, fn)` 写在 `if not TheNet:IsDedicated()` 块里，专服上
+  `CLIENT_MOD_RPC[ns]` 就不会建；服务端随后调 `GetClientModRPC(ns, name)` 会在
+  `networkclientrpc.lua:1977` 报 `attempt to index field '?' (a nil value)`，直接崩服/掉线。
+- 现象：客户端日志只看到自己发的 RPC 请求（`[--DIAG] request ...`），随后
+  `Dedicated server process terminated prematurely`；**客户端 client_log 常无 LUA ERROR**，
+  必须查 `master_server_log.txt` 才能看到堆栈。
+- 正解：`AddClientModRPCHandler` **两端都注册**（加 `if AddClientModRPCHandler ~= nil` 判空），
+  handler 内部用 `if TheNet:IsDedicated() then return end` 跳过客户端逻辑；`GetClientModRPC`
+  再用 `pcall` 兜底，拿不到就只跳过本次推送，绝不崩服。
+- 对应 `AddModRPCHandler` 同理：两端都注册，handler 内用 `TheWorld.ismastersim` 门禁。
