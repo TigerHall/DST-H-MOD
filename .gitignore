@@ -5,3 +5,5 @@
 /参考代码/参考MOD_ID/
 /参考代码/参考MOD_ID_backup_*/
 /参考代码/_dst_src_new_*/
+# 外部知识库完整克隆较大，只保留索引与关键脚本快照，需要时按索引里的 URL 重新获取
+/参考代码/dst-mod-engineering/

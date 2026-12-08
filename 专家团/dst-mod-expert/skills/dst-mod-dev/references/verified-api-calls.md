@@ -2461,3 +2461,19 @@ end
   产物 `tools/rainbow_out/rainbow_tile.zip` → 复制到 `anim/`，build/anim.bin 原样保留。
 - 诊断：若实机闪烁/错位，先核对 atlas 第一 mip 是否 1024x512、UV 是否 78x78；
   1024x1024 + 156 高 UV 基本可断定是旧脚本。
+
+## §102 离线无头专服（Windows 免 token）与隔离测试器（2026-12-08 实测）
+- 启动（工作目录必须是游戏 `bin64`）：
+  `dontstarve_dedicated_server_nullrenderer_x64.exe -offline -console -persistent_storage_root <ASCII目录> -conf_dir DME -cluster Cluster -shard Master -port 11018`
+  从仓库根启动会 `Could not load lua file scripts/main.lua`。
+- `-persistent_storage_root` 下会再套一层 `DoNotStarveTogether/`；cluster 配置放
+  `<root>/DoNotStarveTogether/DME/Cluster/`。只写 `offline_mode=true` 仍 `E_INVALID_TOKEN`；
+  必须 `-offline` + cluster.ini `lan_only_cluster=true` / `offline_cluster=true` / `shard_enabled=false`
+  + server.ini `[ACCOUNT] dedicated_lan_server=true`。
+- 参考实现：本仓库 `参考代码/dst_modtest.py`（来源 dst-mod-engineering，非商业许可）。
+  它快照 mod 到游戏 `mods/` 的唯一名字副本、写隔离 cluster、跑 TEST 断言、结束清理；证据在 `--out/<run_id>/`。
+- TEST 契约：`TEST.After(秒, fn)` 捕获回调错误；`TEST.Fail(reason)` 显式失败；
+  所有断言结束后**只调一次** `TEST.Done(detail)`。只认本轮 run_id 的 READY/DONE，默认 grace=3s。
+- 服务端 `components.container` **没有** `GetItems()`；`replica.container:GetItems()` 才有（本轮踩坑）。
+- hslot 160 实测：`MAXITEMSLOTS=160` / `numslots=160` / `replica_numslots=160`；
+  填满 160 格与 `GetItems()` 均约 0.000s；`container_classified._items` 池为 160，对照 backpack 8 → 20×。

@@ -2844,3 +2844,19 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
 - 写给 `Image:SetBlendMode(BLENDMODE.Normal)` 会在 itemtile 构造时崩：
   `calling 'SetBlendMode' on bad self (number expected, got nil)`，堆栈 postfn→RebuildLayout→启动崩。
 - 正解：普通实色混合 = `BLENDMODE.AlphaBlended`（=1），这也是 Image 默认值（想实色可以直接不调用）。
+
+## 全局抬高 containers.MAXITEMSLOTS 会放大所有容器的 netvar 池（hslot 160 格实测）
+- hslot 必须把 `containers.MAXITEMSLOTS` 从 20 抬到 160 才能让 160 槽容器初始化；
+  但官方 `prefabs/container_classified.lua:1057` 是按这个**全局上限**给每个 container_classified
+  建 `net_entity`，`RegisterNetListeners`(:407-418) 也按同样数量注册 dirty 监听。
+- 实测：hslot 容器 classified 池 160；普通 backpack（8 槽）的池也变成 160（正常应为 8）→ 20× 复制结构。
+- 160 格填充与 `GetItems()` 服务端均约 0.000s → **卡顿不是 Lua 逻辑**，是网络同步/内存被全局放大。
+- 只换 UI（原生网格/滚动面板）不会改善；根治需避免全局抬上限（专用容器独立 netvar 池/分片同步或压缩表示）。
+
+## 无头专服两个启动坑（2026-12-08 实测）
+- 从非游戏 `bin64` 工作目录启动 nullrenderer → `Could not load lua file scripts/main.lua`；
+  必须先进入 `bin64` 再执行 exe。
+- cluster.ini 写 `offline_mode=true` **不够**，仍报 `E_INVALID_TOKEN`；必须加 `-offline` 参数并配
+  `lan_only_cluster=true` / `offline_cluster=true` / `shard_enabled=false`，server.ini 加 `[ACCOUNT] dedicated_lan_server=true`。
+- `-persistent_storage_root` 下会自动追加 `DoNotStarveTogether/`，配置放错层级会静默不生效。
+- 服务端 `components.container` 无 `GetItems()`，只有 `replica.container:GetItems()`；行为脚本里别调错。

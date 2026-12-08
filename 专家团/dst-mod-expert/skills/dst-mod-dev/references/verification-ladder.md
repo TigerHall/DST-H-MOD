@@ -1,5 +1,8 @@
 # 验证等级（Evidence Ladder）
 
+> 阶梯表源自 [dst-mod-engineering](https://github.com/Zechariah0121/dst-mod-engineering)
+> `references/testing-release.md`（v2026.12.06.2，非商业许可），DST 落地与命令细节按本项目实测补充。
+
 先看改动是否解决实际开发问题、实现是否容易理解和维护，再按改变的行为选择检查。
 已有证据覆盖正常入口与关键边界后即可交付；新增检查应解决具体疑点。模型试做的通过率只描述该批任务，
 不能代替对实现质量的判断，也无需为追求分数反复换提示或重跑。
