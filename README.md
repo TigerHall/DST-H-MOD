@@ -26,7 +26,7 @@
 
 | 类型 | 名称 | 入口 | 用途 |
 |---|---|---|---|
-| 专家 | 饥荒模组专家 `dst-mod-expert` v2.2.2 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
+| 专家 | 饥荒模组专家 `dst-mod-expert` v2.2.3 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
 | Skill | `dst-mod-dev` | `专家团/dst-mod-expert/skills/dst-mod-dev/SKILL.md` | 写/改/调 mod 的主工作流与全部 references |
 | Skill | `专家包版本管理与上传避坑` | `专家团/dst-mod-expert/skills/专家包版本管理与上传避坑/SKILL.md` | 专家包升版同步、工坊上传核对 |
 
@@ -102,10 +102,14 @@ python 专家团/dst-mod-expert/skills/dst-mod-dev/scripts/lua_lint.py <mod>/mod
 权威源是本机 `~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/`。修改专家包后：
 
 ```bash
-python tools/sync_expert_team.py            # 镜像到 专家团/ 并重建 AI 索引
+python tools/sync_expert_team.py            # 镜像到 专家团/、重建索引，并自动 git 提交
+python tools/sync_expert_team.py --no-commit # 只同步不提交（hook / 手动调试用）
 python tools/sync_expert_team.py --check    # 提交前/CI 核对是否落后（退出码 1=有差异）
 python tools/sync_expert_team.py --install-hook  # 可选：每次提交前自动同步并暂存
 ```
+
+自动提交只带 `专家团/`、同步脚本、hook 与根 `README.md`，**不动工作区其他改动**；无变更时跳过提交。
+pre-commit hook 调用时带 `--no-commit`，不会在提交过程里递归提交。
 
 `专家团/README.md` 与 `专家团/.sync_manifest.json` 由脚本生成，不要手改；hook 通过 `core.hooksPath=tools/git-hooks` 启用。
 

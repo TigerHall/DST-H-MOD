@@ -183,10 +183,13 @@ def build_index(source: Path, meta: dict, synced_at: str, nfiles: int) -> str:
             "## 同步",
             "",
             "```bash",
-            "python tools/sync_expert_team.py             # 权威源 → 仓库镜像",
+            "python tools/sync_expert_team.py             # 权威源 → 仓库镜像 → 自动 git 提交（默认）",
+            "python tools/sync_expert_team.py --no-commit # 只同步不提交（hook/手动调试）",
             "python tools/sync_expert_team.py --check     # CI/提交前核对是否落后",
             "python tools/sync_expert_team.py --install-hook  # 每次提交前自动同步并暂存",
             "```",
+            "",
+            "> 自动提交只带 `专家团/`、同步脚本、hook 与根 `README.md`，不动其他改动；无变更时跳过提交。",
             "",
         ]
     )
@@ -221,25 +224,37 @@ def run_sync(source: Path, repo: Path, dry: bool, prune: bool) -> dict:
                 except OSError:
                     pass
 
-    synced_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     meta = read_meta(source)
+    # 镜像没变时沿用旧时间戳，否则索引/manifest 每次都变 → 自动提交产生空提交
+    synced_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    manifest_path = repo / MANIFEST_REL
+    if not (added or modified or stale) and manifest_path.exists():
+        try:
+            synced_at = (
+                json.loads(manifest_path.read_text(encoding="utf-8")).get("synced_at")
+                or synced_at
+            )
+        except (OSError, ValueError):
+            pass
     if not dry:
         index = repo / INDEX_REL
         index.parent.mkdir(parents=True, exist_ok=True)
-        index.write_text(build_index(source, meta, synced_at, len(src_files)), encoding="utf-8")
-        (repo / MANIFEST_REL).write_text(
-            json.dumps(
-                {
-                    "source": str(source),
-                    "version": meta.get("version", ""),
-                    "synced_at": synced_at,
-                    "files": src_files,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
+        index_text = build_index(source, meta, synced_at, len(src_files))
+        manifest_text = json.dumps(
+            {
+                "source": str(source),
+                "version": meta.get("version", ""),
+                "synced_at": synced_at,
+                "files": src_files,
+            },
+            ensure_ascii=False,
+            indent=2,
         )
+        # 内容一致就不写，避免无意义的文件变更触发自动提交
+        if not index.exists() or index.read_text(encoding="utf-8") != index_text:
+            index.write_text(index_text, encoding="utf-8")
+        if not manifest_path.exists() or manifest_path.read_text(encoding="utf-8") != manifest_text:
+            manifest_path.write_text(manifest_text, encoding="utf-8")
     return {
         "added": added,
         "modified": modified,
@@ -282,6 +297,48 @@ def run_check(source: Path, repo: Path) -> int:
     return 0
 
 
+def auto_commit(repo: Path, version: str) -> None:
+    """同步成功后自动提交；只提交专家团与工具脚本，不碰工作区其他改动。"""
+    try:
+        script_rel = Path(__file__).resolve().relative_to(repo).as_posix()
+    except ValueError:
+        script_rel = None
+    paths = [MIRROR_REL.parent.as_posix(), HOOK_REL.as_posix(), "README.md"]
+    if script_rel is not None:
+        paths.append(script_rel)
+    paths = [p for p in paths if (repo / p).exists()]
+    status = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain", "--", *paths],
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode != 0:
+        print(f"⚠ 无法检查 git 状态，跳过自动提交：{status.stderr.strip()}", file=sys.stderr)
+        return
+    if not status.stdout.strip():
+        print("ℹ 专家团无变更，跳过自动提交")
+        return
+    msg = f"专家团同步 v{version}"
+    # 先 add 再按 pathspec 提交：新文件也能纳入，暂存区其他改动原样保留
+    added = subprocess.run(
+        ["git", "-C", str(repo), "add", "--", *paths],
+        capture_output=True,
+        text=True,
+    )
+    if added.returncode != 0:
+        print(f"⚠ git add 失败，跳过自动提交：{added.stderr.strip()}", file=sys.stderr)
+        return
+    result = subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", msg, "--", *paths],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        print(f"⚠ 自动提交失败，请手动提交：{result.stderr.strip()}", file=sys.stderr)
+        return
+    print(f"✅ 已自动提交：{msg}")
+
+
 def install_hook(repo: Path, force: bool) -> int:
     hook = repo / HOOK_REL
     if not hook.exists():
@@ -316,6 +373,11 @@ def main() -> int:
     ap.add_argument("--install-hook", action="store_true", help="启用 pre-commit 自动同步")
     ap.add_argument("--force", action="store_true", help="允许覆盖已有 core.hooksPath")
     ap.add_argument("--stage", action="store_true", help="同步后 git add 镜像目录（hook 用）")
+    ap.add_argument(
+        "--no-commit",
+        action="store_true",
+        help="同步后不自动提交（pre-commit hook 或手动调试用）",
+    )
     ap.add_argument("--quiet", action="store_true", help="hook 用：抑制常规输出")
     args = ap.parse_args()
 
@@ -331,6 +393,8 @@ def main() -> int:
         return run_check(source, repo)
 
     r = run_sync(source, repo, dry=args.dry_run, prune=not args.no_prune)
+    if not args.dry_run and not args.no_commit:
+        auto_commit(repo, r["version"])
     if args.stage and not args.dry_run:
         subprocess.run(
             ["git", "-C", str(repo), "add", "--", MIRROR_REL.parent.as_posix()],

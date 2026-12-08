@@ -4,4 +4,4 @@
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
-exec "$py" "$root/tools/sync_expert_team.py" --quiet --stage
+exec "$py" "$root/tools/sync_expert_team.py" --quiet --stage --no-commit

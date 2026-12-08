@@ -2,7 +2,7 @@
 
 > 本目录由 `tools/sync_expert_team.py` 自动生成，请勿手改；改权威源后重跑同步。
 > 权威源：`~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/`
-> 镜像版本：**2.2.2** ｜ 同步时间：2026-12-08 20:11:43 ｜ 文件数：28
+> 镜像版本：**2.2.3** ｜ 同步时间：2026-12-08 21:28:41 ｜ 文件数：28
 
 ## 可调用的专家
 
@@ -42,7 +42,10 @@
 ## 同步
 
 ```bash
-python tools/sync_expert_team.py             # 权威源 → 仓库镜像
+python tools/sync_expert_team.py             # 权威源 → 仓库镜像 → 自动 git 提交（默认）
+python tools/sync_expert_team.py --no-commit # 只同步不提交（hook/手动调试）
 python tools/sync_expert_team.py --check     # CI/提交前核对是否落后
 python tools/sync_expert_team.py --install-hook  # 每次提交前自动同步并暂存
 ```
+
+> 自动提交只带 `专家团/`、同步脚本、hook 与根 `README.md`，不动其他改动；无变更时跳过提交。

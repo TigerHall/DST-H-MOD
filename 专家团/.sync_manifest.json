@@ -1,13 +1,13 @@
 {
   "source": "C:\\Users\\hehu\\.workbuddy\\plugins\\marketplaces\\my-experts\\plugins\\dst-mod-expert",
-  "version": "2.2.2",
-  "synced_at": "2026-12-08 20:11:43",
+  "version": "2.2.3",
+  "synced_at": "2026-12-08 21:28:41",
   "files": {
-    ".codebuddy-plugin/plugin.json": "95871e8406c47acb100a50f2309961054d44da36069a8a457782de990c84ea0e",
+    ".codebuddy-plugin/plugin.json": "110b10e0354ef343828907306952bab863432cd491309e05d68760bd1369e5f7",
     "agents/dst-mod-expert.md": "ff8e2a32aa443d78a86e5342c26499c9fc3f5b5cd344ac02c2443079a0f29284",
     "avatars/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "avatars/expert.png": "8b98d8bc325ce86218e16f5dc03231ff3e1374a9ca9d1ba370ae1a34d6f15875",
-    "README.md": "a10faa78aeb3bf592e989bd459e40ac0b95946fa0bd015d5567684163e79076a",
+    "README.md": "f10bd26576d159ddd4433583e87f161f52b3745416758d2c8d746d60f9bde701",
     "skills/dst-mod-dev/references/api-quick-reference.md": "7dfe11585bf991feed60ab325c90c80a684ba363b72600f128b2515c344e2453",
     "skills/dst-mod-dev/references/client-log-triage.md": "07ebcd7dfb32f828de1a8cb11351639a86f4802bd81a89a048da84781478fdbb",
     "skills/dst-mod-dev/references/code-templates.md": "af29657a908300789be9a6aec58042dfbdb072d3764c3e7df9b79069796f0fa9",
@@ -30,6 +30,6 @@
     "skills/dst-mod-dev/scripts/sync_workshop_mods.py": "b2ce2c7eb42c825e4525af02453c79b43cbd3684b3464203321d4b96e06a3664",
     "skills/dst-mod-dev/scripts/update_official_source.py": "cda3b47d6960dfc3d92834f7c423b19f0baab60e56aeb3f52c0c9d016bec71c8",
     "skills/dst-mod-dev/SKILL.md": "12aabbfaeb310eb908350205fb748fc631c96003f9f23deb9f3d6dcf0197eb2f",
-    "skills/专家包版本管理与上传避坑/SKILL.md": "d74a68c05b0267c47a7d83994870fad589c3a10b6d5ed53f4859e2b19603b9a6"
+    "skills/专家包版本管理与上传避坑/SKILL.md": "a2d2b490b51a6e3364ee02274b8fb214f3ea7a0079a70a0ead90302e40a67444"
   }
 }

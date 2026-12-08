@@ -32,10 +32,14 @@ agent_created: true
 2. **升版**：改 `.codebuddy-plugin/plugin.json` 的 `version`，README「版本记录」表同步加一行（版本/日期/变更/依据）。
 3. **同步 cache**：新建 `~/.workbuddy/plugins/cache/my-experts/dst-mod-expert/<新版本>/`，从改后权威源完整拷入；
    用关键文件 md5 核对权威源 / cache 一致。cache 旧标记文件（`.orphaned_at` 等）属缓存机制产物，不要拷。
-4. **validate**：`validate_expert.py <权威源>` 必须 ✅ 且退出码 0。
-5. **register**：`register_expert.py <权威源>` 必须 ✅；`marketplace.json` 的版本号由 register 自动写入，不手改。
-6. **package**：`package_expert.py <权威源> <输出目录>` 导出 zip。
-7. **核验 zip**：拆包确认 `plugin.json` 是新版本、新增 skill 目录与 `SKILL.md` 在内、无幽灵资源引用。
+4. **同步仓库镜像并提交**：在项目根跑 `python tools/sync_expert_team.py`；脚本把权威源镜像到
+   `专家团/`、重建 AI 索引，并**默认自动 git 提交**（只带 `专家团/`、同步脚本、hook 三个路径，
+   不动工作区其他改动，无变更跳过）。用 `--no-commit` 可只同步不提交（pre-commit hook 已带此参数，
+   避免提交过程递归）；提交前用 `--check` 核对镜像是否落后。
+5. **validate**：`validate_expert.py <权威源>` 必须 ✅ 且退出码 0。
+6. **register**：`register_expert.py <权威源>` 必须 ✅；`marketplace.json` 的版本号由 register 自动写入，不手改。
+7. **package**：`package_expert.py <权威源> <输出目录>` 导出 zip。
+8. **核验 zip**：拆包确认 `plugin.json` 是新版本、新增 skill 目录与 `SKILL.md` 在内、无幽灵资源引用。
 
 > 脚本 `validate_expert.py` / `register_expert.py` / `package_expert.py` 由平台侧提供，
 > 本机未必有副本；找不到时按上述顺序在具备脚本的环境执行，或用 README 里记录的
