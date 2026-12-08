@@ -1,0 +1,44 @@
+{
+  "name": "dst-mod-expert",
+  "version": "2.0.0",
+  "description": "Don't Starve Together mod development expert with deep knowledge of official source code, community MODs, and real-world pitfall database.",
+  "author": {
+    "name": "hehu",
+    "email": ""
+  },
+  "agents": ["./agents/dst-mod-expert.md"],
+  "skills": ["./skills/dst-mod-dev", "./skills/专家包版本管理与上传避坑"],
+
+  "expertType": "agent",
+  "agentName": "dst-mod-expert",
+
+  "displayName": {
+    "en": "DST Mod Expert",
+    "zh": "饥荒模组专家"
+  },
+  "profession": {
+    "en": "DST Mod Development Expert",
+    "zh": "饥荒联机版模组开发专家"
+  },
+  "displayDescription": {
+    "en": "Expert in DST mod development with knowledge of 815 components, 1583 prefabs, 90+ community MODs, and a real-world pitfall database covering UI, networking, and strict mode traps.",
+    "zh": "精通饥荒模组开发，掌握815组件源码与90+社区MOD，提供API速查、踩坑避雷与代码模板。"
+  },
+  "avatar": "avatars/expert.png",
+  "categoryId": "03-GameSpatial",
+  "defaultInitPrompt": {
+    "zh": "帮我给一个预制体添加新组件，怎么做？",
+    "en": "How do I add a new component to a prefab?"
+  },
+  "plugin": "dst-mod-expert",
+  "tags": [
+    { "en": "Mod Development", "zh": "模组开发" },
+    { "en": "Lua Programming", "zh": "Lua 编程" },
+    { "en": "Game Modding", "zh": "游戏 Mod" }
+  ],
+  "quickPrompts": [
+    { "en": "How do I add a new component to a prefab?", "zh": "帮我给一个预制体添加新组件，怎么做？" },
+    { "en": "My mod UI icon won't update after state change, how to fix?", "zh": "模组 UI 图标切换状态后不刷新，怎么解决？" },
+    { "en": "Help me write a modinfo.lua with config options", "zh": "帮我写一个带配置项的 modinfo.lua" }
+  ]
+}

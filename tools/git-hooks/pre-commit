@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Sync the expert team mirror into the repo before every commit.
+# Enable once with: python tools/sync_expert_team.py --install-hook
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+exec "$py" "$root/tools/sync_expert_team.py" --quiet --stage

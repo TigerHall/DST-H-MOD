@@ -69,5 +69,11 @@
 - **进图自动解锁（v4.4.1）**：服务端 `AddPrefabPostInit("player")` 延迟 1 秒扫描 `inventory:FindItem` 命中的实物月眼，自动写 UNLOCK_DATA + 同步 netvar，不用点灰宝石
 - 内置图标字形有**两套**：`dst-icon-glyphs.md`（`\243\176\128\xxx` U+F0000 段，50 条物品图标）+ `dst-pua-glyphs.md`（`\238\xxx\xxx` U+E000-E51B，179 条控制图标，strings.lua；鼠标左/右/中键=E100/E101/E102）。都三副本同步；「图标+数字」拼同一个 Text
 
+## 仓库文档 / 专家团镜像（2026-12-08 建立）
+- 根目录 `AGENTS.md`（AI 必读入口）→ `README.md` → `专家团/README.md`（自动生成索引）三级发现链
+- 权威专家包 `~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/` → `tools/sync_expert_team.py` → 仓库 `专家团/dst-mod-expert/`；SHA-256 清单 `.sync_manifest.json`，`--check` 退出码 1=落后
+- 改专家包后必须重跑同步；可选 `python tools/sync_expert_team.py --install-hook` 启用 pre-commit 自动同步+暂存（hooksPath=tools/git-hooks，本机尚未启用）
+- `专家团/` 与 `专家团/README.md` 都是生成物，不要手改；README/AGENTS.md 是手写
+
 ## 详细历史
 - 日志见 `.workbuddy/memory/2026-*.md`（按日归档），本文件只保留跨会话必用结论。

@@ -1,0 +1,30 @@
+{
+  "source": "C:\\Users\\hehu\\.workbuddy\\plugins\\marketplaces\\my-experts\\plugins\\dst-mod-expert",
+  "version": "2.0.0",
+  "synced_at": "2026-12-08 18:34:06",
+  "files": {
+    ".codebuddy-plugin/plugin.json": "f35225bcfec13f2f5983eabdfda73f3a26d29d927ff268be07dfbd3af1b2ae39",
+    "agents/dst-mod-expert.md": "79160fe366b7448b5b550987641f220516295add54e7284ef8daf3f4d0c7e4a8",
+    "avatars/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "avatars/expert.png": "8b98d8bc325ce86218e16f5dc03231ff3e1374a9ca9d1ba370ae1a34d6f15875",
+    "README.md": "8ee76de1b5d79198d88323942c35e8d31997d726e34e9eda8aa195f01a5ca968",
+    "skills/dst-mod-dev/references/api-quick-reference.md": "7dfe11585bf991feed60ab325c90c80a684ba363b72600f128b2515c344e2453",
+    "skills/dst-mod-dev/references/client-log-triage.md": "07ebcd7dfb32f828de1a8cb11351639a86f4802bd81a89a048da84781478fdbb",
+    "skills/dst-mod-dev/references/code-templates.md": "af29657a908300789be9a6aec58042dfbdb072d3764c3e7df9b79069796f0fa9",
+    "skills/dst-mod-dev/references/dst-icon-glyphs.md": "cef00ea7897a664d1d774e3d05e0f1ba66050ad8f0f505821a11b147fafc6d94",
+    "skills/dst-mod-dev/references/dst-item-names.md": "ae9434d2069bd72b2b30e5604e1b58f0dd66fc4d55fdb642191c89b0898f5c17",
+    "skills/dst-mod-dev/references/dst-pua-glyphs.md": "300f4527bfe28c4f3ae17ec7b95bfa641835aeb6cdac7ffc28b1f287b75b0982",
+    "skills/dst-mod-dev/references/large_container_ui.md": "ec80e970067e9caadf4fea56a453f72902806ce257f285dcb202948f1e87f673",
+    "skills/dst-mod-dev/references/mod-patterns.md": "c781c165e9937a65f4053f97a3146d18b6f56e727b8249a84429ace460fbc3be",
+    "skills/dst-mod-dev/references/official_animation_pipeline.md": "ff53806b4f1ac96960ff2a665caee2f1c4fff8c89e5c70b3d2fc2d2aef913083",
+    "skills/dst-mod-dev/references/pitfalls.md": "b16385cd9ac765861cdd7e5a50ce372e4f6d30a1c49d41cdd168eea95f9b16bc",
+    "skills/dst-mod-dev/references/static-check.md": "dfd57094f12330bd623be70d3aeed289003696048de8153426ab474e5bfd9305",
+    "skills/dst-mod-dev/references/verified-api-calls.md": "0b253dda21baab9e9c4cc21cec534b05e42164489902f0c86037401c7cc3c377",
+    "skills/dst-mod-dev/scripts/log_triage.py": "83c1182e8d32169e2b42adf8cabe55b8c79fdf7d7ffeec5eb50d93fde989ce8f",
+    "skills/dst-mod-dev/scripts/lua_lint.py": "f1f300f5b435856ba7d81fb146b02cfe15f04bd34c4777a7b06a619bb12b851a",
+    "skills/dst-mod-dev/scripts/sync_workshop_mods.py": "b2ce2c7eb42c825e4525af02453c79b43cbd3684b3464203321d4b96e06a3664",
+    "skills/dst-mod-dev/scripts/update_official_source.py": "cda3b47d6960dfc3d92834f7c423b19f0baab60e56aeb3f52c0c9d016bec71c8",
+    "skills/dst-mod-dev/SKILL.md": "36dc8233b2fb3bdafec7e7f23eb907240d7076c130e7703b75043ff32f142146",
+    "skills/专家包版本管理与上传避坑/SKILL.md": "d74a68c05b0267c47a7d83994870fad589c3a10b6d5ed53f4859e2b19603b9a6"
+  }
+}
