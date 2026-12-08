@@ -65,6 +65,7 @@
 - **地图传送**：`map_only` action + `maponly_checkvalidpos_fn`（客户端 GetActionPoint+FindEntities，绝不读 `globalmapicon._target`）；客户端 `ScreenFade` + 服务端 RPC 直接 Teleport；弃用 `pocketwatch_warpback`
 - **UIAnim 坑**：Widget/UIAnim 无 `SetAlpha`/`DoTaskInTime`/`IsValid`，显隐只用 `Show/Hide`，用 `self.inst`；图标着色用 `image:SetTint()`，`AnimState:SetMultColour` 对 UI 无效
 - **HUD 轮盘防穿透（v4.4.1）**：绝不用 `SetModFocus`（连 WASD 一起禁）；hook `PlayerController:OnControl` 只在鼠标命中轮盘时吞 PRIMARY/SECONDARY，见 verified-api-calls.md §15
+- **hcane 落柱 workable 判据（6.9.1）**：熊皮同款 CANT(含 structure/ignorewalkableplatforms/ancienttree)+ONEOF(CHOP/DIG/HAMMER/MINE)，独立一遍 FindEntities，别塞主伤害循环；神话书说宽判据会误拆建筑/船平台（无头对照实证），见 verified-api-calls.md §65
 - **整理容器防崩服（v4.4.1）**：`RemoveItemBySlot` 会经 ClearOwner 触发第三方 owner setter hook；失效物品（`valid:false` / `replica.inventoryitem==nil`）跳过 OnRemoved，直接清槽 + `PushEvent("itemlose")`，有效物品 pcall 兜底
 - **进图自动解锁（v4.4.1）**：服务端 `AddPrefabPostInit("player")` 延迟 1 秒扫描 `inventory:FindItem` 命中的实物月眼，自动写 UNLOCK_DATA + 同步 netvar，不用点灰宝石
 - 内置图标字形有**两套**：`dst-icon-glyphs.md`（`\243\176\128\xxx` U+F0000 段，50 条物品图标）+ `dst-pua-glyphs.md`（`\238\xxx\xxx` U+E000-E51B，179 条控制图标，strings.lua；鼠标左/右/中键=E100/E101/E102）。都三副本同步；「图标+数字」拼同一个 Text
@@ -72,13 +73,13 @@
 ## 仓库文档 / 专家团镜像（2026-12-08 建立）
 - 根目录 `AGENTS.md`（AI 必读入口）→ `README.md` → `专家团/README.md`（自动生成索引）三级发现链
 - 权威专家包 `~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/` → `tools/sync_expert_team.py` → 仓库 `专家团/dst-mod-expert/`；SHA-256 清单 `.sync_manifest.json`，`--check` 退出码 1=落后
-- 专家包现为 **v2.2.2**：新增验证等级 `references/verification-ladder.md`、地图图标选点 `map-markers-and-selection.md`、无头/固定命令专服模板；`verified-api-calls.md` §102 记录免 token 无头启动。写/测 mod 按改动行为选最低足够验证级，存档须实际保存并重启隔离存档
+- 专家包现为 **v2.2.4**：新增验证等级 `references/verification-ladder.md`、地图图标选点 `map-markers-and-selection.md`、无头/固定命令专服模板；`verified-api-calls.md` §102 记录免 token 无头启动。写/测 mod 按改动行为选最低足够验证级，存档须实际保存并重启隔离存档
 - **客户端 RPC handler 必须两端注册**（hslot 5.8.1 崩服坑）：只写在 `if not IsDedicated()` 里会让专服 `CLIENT_MOD_RPC[ns]` 为 nil，服务端 `GetClientModRPC` 在 networkclientrpc.lua:1977 崩服；正解 = 判空后两端注册 + handler 内判端别 + pcall 兜底。客户端日志常无 LUA ERROR，必须查 master_server_log.txt
 - **本机无头测试可用**：`bin64/dontstarve_dedicated_server_nullrenderer_x64.exe -offline -console ...`，必须工作目录 bin64 + `offline_cluster=true` + `dedicated_lan_server=true`；`offline_mode=true` 不够（E_INVALID_TOKEN）。隔离测试器 `参考代码/dst_modtest.py`（来自 dst-mod-engineering，非商业许可）可快照 mod/跑 TEST 断言/自动清理
 - **hslot 160 格根因**：容量与 Lua 正常（实测填满 160 格 ~0.000s）；全局抬 `containers.MAXITEMSLOTS` 到 160 使每个 `container_classified` 的 net_entity 池从 8 变 160（20×），客户端卡顿来自复制结构膨胀，不是 UI；根治需避免全局抬上限
 - 地图传送光环远距离消失：客户端按 prefab 名 `TheSim:FindEntities` 找真实实体，远处实体不在客户端 sim；官方用 must tags `CLASSIFIED/globalmapicon/vaultorbteleportdestinationtrackericon` 的 classified 图标实体（mapscreen.lua:15/1142）。推荐修法是地图打开时服务端下发可传送目标坐标列表，客户端只按坐标画环（顺便消除两份目标清单漂移）；`MiniMapEntity:GetIcon()` 未在 scripts.zip 暴露，别盲写
 - 专家包 skill 有 2 个（`dst-mod-dev`、`专家包版本管理与上传避坑`），agent frontmatter 已补齐两者声明
-- 改专家包后必须重跑同步；可选 `python tools/sync_expert_team.py --install-hook` 启用 pre-commit 自动同步+暂存（hooksPath=tools/git-hooks，本机尚未启用）
+- 改专家包后跑 `python tools/sync_expert_team.py`：默认同步后**自动 git 提交**（只带专家团/脚本/hook/README/.gitignore，无变更跳过）；`--no-commit` 只同步不提交；hook 已带该参数防递归。可选 `--install-hook` 启用提交前同步+暂存（本机尚未启用）
 - `专家团/` 与 `专家团/README.md` 都是生成物，不要手改；README/AGENTS.md 是手写
 
 ## 详细历史

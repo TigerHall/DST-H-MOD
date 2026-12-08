@@ -1643,12 +1643,14 @@ STRINGS.NAMES.HCANE_GLOMMER      = "H-手杖催熟消耗"
 --   每命中 6 次 → 目标处从天而降光柱；落地瞬间结算一次半径 8 冲击：
 --     ① 敌对可攻击目标 200 伤害（combat:IsValidTarget 判敌对）
 --     ② workable 可干活物【直接 Destroy 完成摧毁】（不是 WorkedBy 推一次工数），
---        排除捕虫网 ACTIONS.NET（神话书说 mk_jgb_pillar DoDamage 同款口径）
+--        6.9.1 起改用熊皮同款口径：只吃 CHOP/DIG/HAMMER/MINE 四类 workable，
+--        并排除 structure(建筑)/ignorewalkableplatforms(船/特殊平台)/wall/ancienttree/insect
+--        （官方 bearger.lua:231-232；与手杖熊皮破坏分支同一套判据）
 --     ③ 排除玩家/鬼魂/友方随从/兔子 Abigail 等（神话书说 NO_TAGS 同款）
 --     ④ 同时从 6 个方向生成官方 rocky_snip_fx 刀光，每道对穿身目标 50 伤害
 --        （mk_striker 同款 stimuli 防递归），不用神话书说私有动画资源。
 --   群攻命中同样计数：每个目标独立计数，多次命中可在多处同时触发（孙悟空同款）。
---   ⚠️ 用户明确：能直接摧毁树木/矿物/建筑，基地附近需注意落点。
+--   ⚠️ 6.9.1：建筑与船/特殊平台不再被落柱拆掉，基地里可安全使用。
 -- ============================================================
 local PILLAR_CFG_LOGGED = false -- 6.7.2 诊断：服务端开关只打印一次
 
@@ -1663,6 +1665,16 @@ local PILLAR = {
 -- 神话书说 patch263_skillgates.lua 的原版排除表 + 友方随从
 local PILLAR_NO_TAGS = { "player", "playerghost", "abigail", "INLIMBO",
   "companion", "laozi", "FX", "NOCLICK", "DECOR", "wall" }
+
+-- ⭐ 6.9.1：落柱 workable 摧毁改用「熊皮同款」判据（官方 bearger.lua:231-232 /
+--   本文件熊大破坏分支 3637）。CANT 排除建筑(structure)、船与特殊平台
+--   (ignorewalkableplatforms)、墙、远古树、虫类；ONEOF 只放行砍/挖/锤/矿四类。
+--   ⚠️ 注意不能复用 PILLAR_NO_TAGS 当 CANT：它不含 structure/ignorewalkableplatforms，
+--      照样会误拆基地建筑与船平台。
+local PILLAR_WORKABLE_CANT_TAGS = { "insect", "INLIMBO", "structure", "wall",
+  "ignorewalkableplatforms", "ancienttree" }
+local PILLAR_WORKABLE_ONEOF_TAGS = { "CHOP_workable", "DIG_workable",
+  "HAMMER_workable", "MINE_workable" }
 
 -- 五角星刀光布局（缓存）：5 道沿五角星五条边（pentagram），6.7.12 起去掉第 6 道
 -- 顶点按 -90 + k*72 排列，边取 k → k+2；每道按边的中点偏移中心，形成镂空五角星
@@ -1782,12 +1794,20 @@ local function HcanePillarImpact(inst, attacker, x, y, z)
         v.components.combat:GetAttacked(attacker, PILLAR.DAMAGE + HcaneRampageBonus(inst), nil, "hcane_monkey_pillar")
         if vhealth:IsDead() and v:HasTag("epic") then HcanePillarKillBurstAt(inst, kx, ky, kz) end
       end
-      -- ② 直接摧毁 workable（捕虫网除外）——官方 Destroy 通道自带掉落+碎裂特效
-      -- ⚠️ 官方 groundpounder.lua:88-90 原版口径：CanBeWorked + action ~= ACTIONS.NET
-      if v:IsValid() and v.components.workable ~= nil and v.components.workable:CanBeWorked()
-          and v.components.workable.action ~= ACTIONS.NET then
-        v.components.workable:Destroy(attacker)
-      end
+    end
+  end
+  -- ② 6.9.1：workable 摧毁独立一遍、改走熊皮同款判据——
+  --   CANT 排除 structure(建筑)/ignorewalkableplatforms(船/特殊平台)/wall/ancienttree/insect，
+  --   ONEOF 只放行 CHOP/DIG/HAMMER/MINE；捕虫网 ACTIONS.NET 依旧排除。
+  --   ⚠️ 不从上面主循环里顺手 Destroy：主循环用 PILLAR_NO_TAGS（不含 structure/
+  --      ignorewalkableplatforms），会把基地建筑与船平台一起拆掉。
+  for _, v in ipairs(TheSim:FindEntities(x, 0, z, PILLAR.RADIUS, nil,
+      PILLAR_WORKABLE_CANT_TAGS, PILLAR_WORKABLE_ONEOF_TAGS)) do
+    if v:IsValid() and v ~= attacker and v.components.workable ~= nil
+        and v.components.workable:CanBeWorked()
+        and v.components.workable.action ~= ACTIONS.NET then
+      -- 官方 Destroy 通道自带掉落 + 碎裂特效（groundpounder.lua:88-90 同款）
+      v.components.workable:Destroy(attacker)
     end
   end
   -- 落地视觉：官方震荡 + 冲击环 + 手杖粒子（"动画用手杖当前的"= 复用现有粒子 prefab）

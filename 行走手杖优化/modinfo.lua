@@ -49,7 +49,7 @@ end
 
 --  基础信息
 name = L and "H-Cane Enhancement" or "H-手杖强化"
-version = "6.9"
+version = "6.10"
 description =
     L and
     ("V" .. version .. "\n" .. [[
@@ -230,10 +230,10 @@ configuration_options = {
     "一柱擎天",
     "Mighty Pillar",
     true,
-    "每命中 6 次从天而降一根光柱，落地时对半径 8 范围造成 200 伤害（玩家/鬼魂/友方随从免疫），并直接摧毁树木、矿物、建筑（捕虫网除外）。群攻命中同样计数，可多处触发",
-    "Every 6 hits summons a falling pillar: 200 damage in radius 8 (players/ghosts/allies immune) and instantly destroys trees, rocks and structures (except nets). AoE hits also count and can trigger multiple pillars",
-    "开启：6 连击自动落柱，小心基地附近误拆",
-    "On: every 6th hit drops a pillar, watch out near your base",
+    "每命中 6 次从天而降一根光柱，落地时对半径 8 范围造成 200 伤害（玩家/鬼魂/友方随从免疫），并按熊皮口径拆树木/矿物/栅栏（捕虫网除外）；建筑、船与特殊平台不受影响。群攻命中同样计数，可多处触发",
+    "Every 6 hits summons a falling pillar: 200 damage in radius 8 (players/ghosts/allies immune), Bearger-style destruction of trees/rocks/fences (except nets); structures, boats and platforms are safe. AoE hits also count and can trigger multiple pillars",
+    "开启：6 连击自动落柱，建筑与船平台不拆",
+    "On: every 6th hit drops a pillar; structures and platforms are safe",
     "关闭：不落柱、不放刀光",
     "Off: no pillar and no striker slashes"
   ),
