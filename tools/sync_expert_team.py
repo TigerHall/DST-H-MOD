@@ -189,7 +189,7 @@ def build_index(source: Path, meta: dict, synced_at: str, nfiles: int) -> str:
             "python tools/sync_expert_team.py --install-hook  # 每次提交前自动同步并暂存",
             "```",
             "",
-            "> 自动提交只带 `专家团/`、同步脚本、hook 与根 `README.md`，不动其他改动；无变更时跳过提交。",
+            "> 自动提交只带 `专家团/`、同步脚本、hook、根 `README.md` 与 `.gitignore`，不动其他改动；无变更时跳过提交。",
             "",
         ]
     )
@@ -303,7 +303,7 @@ def auto_commit(repo: Path, version: str) -> None:
         script_rel = Path(__file__).resolve().relative_to(repo).as_posix()
     except ValueError:
         script_rel = None
-    paths = [MIRROR_REL.parent.as_posix(), HOOK_REL.as_posix(), "README.md"]
+    paths = [MIRROR_REL.parent.as_posix(), HOOK_REL.as_posix(), "README.md", ".gitignore"]
     if script_rel is not None:
         paths.append(script_rel)
     paths = [p for p in paths if (repo / p).exists()]

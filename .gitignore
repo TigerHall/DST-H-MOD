@@ -10,3 +10,5 @@
 # 用户下载的完整知识库快照（67MB），只保留索引与关键脚本快照
 /参考代码/dst-mod-engineering-main/
 /.workbuddy/tmp
+__pycache__/
+*.pyc

@@ -108,7 +108,7 @@ python tools/sync_expert_team.py --check    # 提交前/CI 核对是否落后（
 python tools/sync_expert_team.py --install-hook  # 可选：每次提交前自动同步并暂存
 ```
 
-自动提交只带 `专家团/`、同步脚本、hook 与根 `README.md`，**不动工作区其他改动**；无变更时跳过提交。
+自动提交只带 `专家团/`、同步脚本、hook、根 `README.md` 与 `.gitignore`，**不动工作区其他改动**；无变更时跳过提交。
 pre-commit hook 调用时带 `--no-commit`，不会在提交过程里递归提交。
 
 `专家团/README.md` 与 `专家团/.sync_manifest.json` 由脚本生成，不要手改；hook 通过 `core.hooksPath=tools/git-hooks` 启用。

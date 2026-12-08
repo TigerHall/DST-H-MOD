@@ -48,4 +48,4 @@ python tools/sync_expert_team.py --check     # CI/提交前核对是否落后
 python tools/sync_expert_team.py --install-hook  # 每次提交前自动同步并暂存
 ```
 
-> 自动提交只带 `专家团/`、同步脚本、hook 与根 `README.md`，不动其他改动；无变更时跳过提交。
+> 自动提交只带 `专家团/`、同步脚本、hook、根 `README.md` 与 `.gitignore`，不动其他改动；无变更时跳过提交。
