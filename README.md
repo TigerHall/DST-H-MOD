@@ -26,7 +26,7 @@
 
 | 类型 | 名称 | 入口 | 用途 |
 |---|---|---|---|
-| 专家 | 饥荒模组专家 `dst-mod-expert` v2.2.3 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
+| 专家 | 饥荒模组专家 `dst-mod-expert` v2.2.4 | `专家团/dst-mod-expert/agents/dst-mod-expert.md` | API 速查、踩坑避雷、验证等级选型、崩溃排查 |
 | Skill | `dst-mod-dev` | `专家团/dst-mod-expert/skills/dst-mod-dev/SKILL.md` | 写/改/调 mod 的主工作流与全部 references |
 | Skill | `专家包版本管理与上传避坑` | `专家团/dst-mod-expert/skills/专家包版本管理与上传避坑/SKILL.md` | 专家包升版同步、工坊上传核对 |
 
