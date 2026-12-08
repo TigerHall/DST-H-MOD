@@ -10,6 +10,7 @@ Agent 型专家，专注《饥荒联机版》（DST）模组开发：Lua 代码�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 2.2.4 | 2026-12-08 | **patch：落柱/AOE 误拆建筑坑**。`verified-api-calls.md` §65 增熊皮判据变体（CANT 含 structure/ignorewalkableplatforms + CHOP/DIG/HAMMER/MINE ONEOF），`pitfalls.md` 记录宽判据误拆建筑与船平台、必须独立一遍 FindEntities；hcane 6.9.1 无头实测对照证据。 |
 | 2.2.3 | 2026-12-08 | **patch：仓库镜像自动提交闭环**。维护 skill 的固定流程新增「同步仓库镜像并提交」步骤：`python tools/sync_expert_team.py` 默认同步后自动 git 提交（只带专家团/同步脚本/hook/README），`--no-commit` 供 hook 防递归，`--check` 核对落后。 |
 | 2.2.2 | 2026-12-08 | **patch：客户端 RPC 注册坑**。`pitfalls.md` 记录 `AddClientModRPCHandler` 只写在客户端块会导致专服 `CLIENT_MOD_RPC[ns]` 缺失、服务端 `GetClientModRPC` 在 `networkclientrpc.lua:1977` 崩服；正解是两端注册 + handler 内判端别 + pcall 兜底。含 hslot 5.8.1 → 5.8.2 真实崩溃与回归证据。 |
 | 2.2.1 | 2026-12-08 | **patch：新增加载期时序坑**。`pitfalls.md` 记录 modmain 顶层访问 `GLOBAL.TheWorld.ismastersim` 会崩（hslot 5.8.1 实测），端别判定必须放到函数/回调运行时；该坑静态配平检查查不出，必须跑专服加载。 |

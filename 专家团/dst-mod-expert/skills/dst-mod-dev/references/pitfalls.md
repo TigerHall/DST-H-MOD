@@ -2880,3 +2880,16 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
   handler 内部用 `if TheNet:IsDedicated() then return end` 跳过客户端逻辑；`GetClientModRPC`
   再用 `pcall` 兜底，拿不到就只跳过本次推送，绝不崩服。
 - 对应 `AddModRPCHandler` 同理：两端都注册，handler 内用 `TheWorld.ismastersim` 门禁。
+
+## 落柱/AOE 顺手 Destroy workable 会误拆建筑与船平台（hcane 6.9.1）
+- 神话书说/官方 groundpounder 的宽判据（`CanBeWorked` + 非 NET，无 ONEOF 白名单）只排除
+  `player/FX/NOCLICK/DECOR/wall` 等，**不含 `structure` 与 `ignorewalkableplatforms`**，
+  蜂箱/科学机器/木箱等建筑、船与海上平台照样被 `workable:Destroy` 拆掉——基地附近是灾难。
+- 无头实测对照：同样半径内，`beebox`(structure)/`boat`(ignorewalkableplatforms) 在旧宽判据下
+  old=true 会被拆；换熊皮 CANT/ONEOF 后 new=false 保住，`rock1`(MINE_workable) 两者都放行。
+- 正解：AOE 拆 workable 单独一遍 `FindEntities`，抄官方熊大 `bearger.lua:231-232` 的
+  `CANT={insect,INLIMBO,structure,wall,ignorewalkableplatforms,ancienttree}` +
+  `ONEOF={CHOP_workable,DIG_workable,HAMMER_workable,MINE_workable}`；
+  **不要**复用主伤害循环的 exclude 表当 CANT（它通常遗漏 structure/平台）。
+- 用户口径若从「啥都拆」改成「像熊皮一样」，先确认这是行为变更（建筑/平台从此安全），
+  同步改 modinfo 配置说明与版本，别只改代码。

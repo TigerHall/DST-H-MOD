@@ -1998,6 +1998,24 @@ end
   ```
   ⚠️ 要 `workable:Destroy`（一次完成），**不是** `WorkedBy(inst, 999)`（官方 groundpounder.lua:88-90
   原版口径），后者推进工数遇到 `SetRequiresToughWork(true)` 的奇型岩会被 toughwork 闸挡成 0。
+- **6.9.1 熊皮判据变体（排除建筑/船平台，实测通过）**：神话书说原版宽判据（只 `CanBeWorked`
+  + 非 NET）会连建筑(`structure`)、船/海上平台(`ignorewalkableplatforms`)、墙、远古树一起拆，
+  基地附近误拆严重。改走官方熊大口径（`bearger.lua:231-232`）：
+  ```lua
+  local CANT = { "insect", "INLIMBO", "structure", "wall", "ignorewalkableplatforms", "ancienttree" }
+  local ONEOF = { "CHOP_workable", "DIG_workable", "HAMMER_workable", "MINE_workable" }
+  for _, v in ipairs(TheSim:FindEntities(x, 0, z, radius, nil, CANT, ONEOF)) do
+    if v:IsValid() and v.components.workable ~= nil
+        and v.components.workable:CanBeWorked()
+        and v.components.workable.action ~= ACTIONS.NET then
+      v.components.workable:Destroy(attacker)
+    end
+  end
+  ```
+  ⚠️ 必须**独立一遍 FindEntities**，别塞进主伤害循环：主循环的 exclude 表通常不含
+  `structure`/`ignorewalkableplatforms`，塞进去照样误拆。无头实测（hcane 6.9.1）：
+  `beebox`(structure)/`boat`(ignorewalkableplatforms) 新判据 new=false、旧宽判据 old=true；
+  `rock1`(MINE_workable) 两者都 true → 修复有效且未误伤可拆物。
 - **敌对判定**：`attacker.components.combat:IsValidTarget(v)` + `v.components.health:IsDead()`
   排除；伤害用 `v.components.combat:GetAttacked(attacker, dmg, nil, "stimuli")`。
 - **6 向 striker 刀光**：官方 `rocky_snip_fx`（rocky_boss.lua Prefab 已注册，零资产），
