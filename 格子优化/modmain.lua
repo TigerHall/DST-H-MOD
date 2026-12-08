@@ -1949,12 +1949,12 @@ local function CollectMapTeleportTargets(player)
 end
 
 -- 控制台自检：c_hslot_mapfx_targets() 打印服务端目标数（专服/本地房通用）
-if GLOBAL.TheWorld.ismastersim then
-  GLOBAL.c_hslot_mapfx_targets = function()
-    local list = CollectMapTeleportTargets(GLOBAL.ThePlayer)
-    print(string.format("[hslot][mapfx] console targets=%d", #list))
-    return list
-  end
+-- ⚠️ modmain 加载期 TheWorld 可能还是 nil，ismastersim 判定必须放到函数运行时。
+GLOBAL.c_hslot_mapfx_targets = function()
+  if GLOBAL.TheWorld == nil or not GLOBAL.TheWorld.ismastersim then return {} end
+  local list = CollectMapTeleportTargets(GLOBAL.ThePlayer)
+  print(string.format("[hslot][mapfx] console targets=%d", #list))
+  return list
 end
 
 -- RPC：兼容原有地图双击
@@ -1963,7 +1963,26 @@ AddModRPCHandler("hslot_mooneye", "teleport_to_eye", function(player, x, z)
 end)
 
 -- ⭐ 5.8.1：地图打开时客户端请求权威目标列表，服务端回传坐标串（光环不再依赖客户端实体可见性）
+-- 5.8.2 崩溃修复：客户端 RPC handler 必须【两端都注册】，否则专服上
+-- CLIENT_MOD_RPC["hslot_mooneye"] 为 nil，GetClientModRPC 会直接崩服（networkclientrpc.lua:1977）。
+local map_targets = {}
 local _map_targets_rpc = nil
+
+if AddClientModRPCHandler ~= nil then
+  AddClientModRPCHandler("hslot_mooneye", "map_targets", function(encoded)
+    if GLOBAL.TheNet:IsDedicated() then return end
+    map_targets = {}
+    if type(encoded) ~= "string" then return end
+    for a, b in encoded:gmatch("([^,;]+),([^,;]+)") do
+      local x, z = tonumber(a), tonumber(b)
+      if x ~= nil and z ~= nil then
+        map_targets[#map_targets + 1] = { x = x, z = z }
+      end
+    end
+    print(string.format("[hslot][mapfx][--DIAG] recv targets=%d", #map_targets))
+  end)
+end
+
 AddModRPCHandler("hslot_mooneye", "request_map_targets", function(player)
   if not TheWorld.ismastersim then return end
   local list = CollectMapTeleportTargets(player)
@@ -1973,7 +1992,11 @@ AddModRPCHandler("hslot_mooneye", "request_map_targets", function(player)
   end
   local encoded = table.concat(parts)
   if _map_targets_rpc == nil then
-    _map_targets_rpc = GetClientModRPC("hslot_mooneye", "map_targets") or false
+    -- pcall 兜底：即使对端没注册这个 client RPC，也只跳过本次推送，绝不崩服
+    local ok, rpc = pcall(function()
+      return GetClientModRPC("hslot_mooneye", "map_targets")
+    end)
+    _map_targets_rpc = (ok and rpc ~= nil) and rpc or false
   end
   if _map_targets_rpc then
     SendModRPCToClient(_map_targets_rpc, player, encoded)
@@ -1984,22 +2007,6 @@ end)
 
 -- 客户端：左键双击触发传送（防拖拽误触）
 if not GLOBAL.TheNet:IsDedicated() then
-  -- ⭐ 5.8.1：服务端下发的可传送坐标列表（地图光环唯一数据源）
-  local map_targets = {}
-  if AddClientModRPCHandler ~= nil then
-    AddClientModRPCHandler("hslot_mooneye", "map_targets", function(encoded)
-      map_targets = {}
-      if type(encoded) ~= "string" then return end
-      for a, b in encoded:gmatch("([^,;]+),([^,;]+)") do
-        local x, z = tonumber(a), tonumber(b)
-        if x ~= nil and z ~= nil then
-          map_targets[#map_targets + 1] = { x = x, z = z }
-        end
-      end
-      print(string.format("[hslot][mapfx][--DIAG] recv targets=%d", #map_targets))
-    end)
-  end
-
   -- 注：黑屏/渐显过场已由服务端在 teleport_to_eye handler 里通过 player:ScreenFade 驱动
   -- （set player_classified.fadetime net var，客户端自动接收）。客户端玩家实体没有 ScreenFade 方法，
   -- 切勿在客户端调用 ThePlayer:ScreenFade（会报 nil 错误）。
