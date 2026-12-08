@@ -2860,3 +2860,11 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
   `lan_only_cluster=true` / `offline_cluster=true` / `shard_enabled=false`，server.ini 加 `[ACCOUNT] dedicated_lan_server=true`。
 - `-persistent_storage_root` 下会自动追加 `DoNotStarveTogether/`，配置放错层级会静默不生效。
 - 服务端 `components.container` 无 `GetItems()`，只有 `replica.container:GetItems()`；行为脚本里别调错。
+
+## modmain 加载期 TheWorld 可能是 nil（hslot 5.8.1 启动崩溃）
+- 在 modmain **顶层**写 `if GLOBAL.TheWorld.ismastersim then ... end` 会报
+  `attempt to index field 'TheWorld' (a nil value)` → `Error loading mod!`；专服日志堆栈指向 modmain 主块。
+- 官方 `mods.lua` 在 TheWorld 就绪前执行 modmain；端别判定必须放进**函数/回调运行时**，不能放加载期顶层。
+- 正例：控制台命令无条件定义，函数内部先 `if GLOBAL.TheWorld == nil or not GLOBAL.TheWorld.ismastersim then return end`；
+  `AddModRPCHandler` 的回调里再判 `TheWorld.ismastersim` 也可以。
+- `lua_lint.py` 只查块/括号配平，查不出这类时序错误；改完必须跑一次专服加载看日志。
