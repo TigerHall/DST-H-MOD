@@ -2495,3 +2495,30 @@ end
 - 服务端 `components.container` **没有** `GetItems()`；`replica.container:GetItems()` 才有（本轮踩坑）。
 - hslot 160 实测：`MAXITEMSLOTS=160` / `numslots=160` / `replica_numslots=160`；
   填满 160 格与 `GetItems()` 均约 0.000s；`container_classified._items` 池为 160，对照 backpack 8 → 20×。
+
+## §103 大容器取物掉帧：简存四招 + hslot 5.9.1 增量改造
+- **客机取物掉帧根因**（不是单一遍历）：一次 itemlose 触发全量链 ≈ 1600+ 次迭代 —— 指纹
+  `ContainerFingerprint` 160 槽 × `StackOf()` 读 netvar + 统计 160 + `_SyncDisplayOrder` ~640
+  + `RebuildViewSlots` 320 + data 构建 320 + 官方 `RefreshView` 全量 apply ~80 格（且 tile.item
+  变就 `SetTile(ItemTile(item))` 新建 widget，最重）。
+- **简存（3383078008）四招**（terminalwidget.lua / terminalscrolllist.lua，逐行实读）：
+  ① `RefreshSingleItem(:476)` 事件带 slot → 只改 itempool 一项；
+  ② `RefreshGridData(:568)` 同 prefab+skin 合并，`overridequantity` 记总数，遍历量 N→种类数；
+  ③ `GridInvCtor(:698)` 构造时 `SetTile(ItemTile())` 建一次空 tile，`GridInvSetData(:727)` 只改
+     `tile.fakeitem` 字段 + 条件 `Refresh`，从不 new（hslot 不能照抄：官方 ItemTile 传 nil 在
+     itemtile.lua:94 崩，空格只能不设 tile）；
+  ④ 自拷 TrueScrollList，`RefreshView(:421)` 加 `need_refresh = force or 起始行变 or items 表引用变`。
+- **hslot 5.9.1 落地（A+B+C）**：A 指纹只拼 GUID 序列，去掉 160 次 netvar 读（堆叠数由
+  ItemTile 自带 stacksizechange 刷，itemtile.lua:239/391，不需要全量）；B 单格增量
+  `_IncrementalRemove(slot)`：镜像清格后原地改缓存 data 表对应位 item=nil，只刷那一个可见
+  cell（`widgets_to_update[idx - displayed_start_index]`）+ 更新计数文本，跳过全量；
+  C 门禁**不拷官方 677 行**（避免升级失配），包装实例 `RefreshView`、
+  `need` 为真走 base，否则临时把 `update_fn` 换 noop 再调 base —— 滚动条 marker / 行内偏移
+  照常更新，只省掉每帧 ~80 次 apply。
+- ⚠️ **B 的硬边界**：只在 `filter=="ALL"` 走增量。筛选视图是压缩的（index≠slot，取物后物品前移
+  补位），增量无法维护压缩顺序 → 必须回退全量。增量命中时同步 `_last_fp`，否则下次事件被门禁
+  误判"没变"跳过。留洞语义：只清 item 不动 `_view_slots`（冻结布局，后面物品不前挤）。
+- ⚠️ `SetItemsData` 每次传新 data 表 → items 引用变 → C 门禁 need=true 放行，符合预期；
+  取物走 B 原地改表、引用不变 → 门禁挡住无谓 apply。两者靠"表引用是否变化"协同。
+- 诊断：临时 `[hslot][perf]` log（C 每 200 次跳过 / B 增量命中 / B 全量兜底），实测确认后
+  `grep "[hslot][perf]"` 逐条删除并移除 `PERF_DIAG` 块。

@@ -1,7 +1,7 @@
 {
   "source": "C:\\Users\\hehu\\.workbuddy\\plugins\\marketplaces\\my-experts\\plugins\\dst-mod-expert",
   "version": "2.2.4",
-  "synced_at": "2026-12-08 23:35:01",
+  "synced_at": "2026-12-11 21:43:34",
   "files": {
     ".codebuddy-plugin/plugin.json": "e149efe846b767d80e160105f6a45055b5bb3d6dd3af639df407804662359445",
     "agents/dst-mod-expert.md": "ff8e2a32aa443d78a86e5342c26499c9fc3f5b5cd344ac02c2443079a0f29284",
@@ -21,7 +21,7 @@
     "skills/dst-mod-dev/references/pitfalls.md": "c45a25fab7a789c958cde71f39bf978c50e297471590b58015e3bc26f89bc382",
     "skills/dst-mod-dev/references/static-check.md": "dfd57094f12330bd623be70d3aeed289003696048de8153426ab474e5bfd9305",
     "skills/dst-mod-dev/references/verification-ladder.md": "8ba4c0844ec18f955f3490e316c31d66859378e8f80d7dd92a0ac990f1e00264",
-    "skills/dst-mod-dev/references/verified-api-calls.md": "e4909f9e1a012ebf9af03ebaa37256efe116359dacd157e8e4eb40c3029ad978",
+    "skills/dst-mod-dev/references/verified-api-calls.md": "c5fcda076233cdf3198b31656a8aeba12382334167a3496420126fd2aaea9996",
     "skills/dst-mod-dev/scripts/dedicated_test_commands.txt": "6da6e48161cb9708d272bac758a695dd4214010e6f4d6f0d12dede9a6b9e8a33",
     "skills/dst-mod-dev/scripts/dedicated_test_template.bat": "0a6eb17d404f15373eeefc66e091b90c579aa913ec9d07a819f86c504febe2fb",
     "skills/dst-mod-dev/scripts/dedicated_test_template.sh": "1257048b8ca679180e504c9710806bfa71356268e5d8f29066bb1d193d154c68",
