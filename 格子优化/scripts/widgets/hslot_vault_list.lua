@@ -102,6 +102,17 @@ local REFRESH_INTERVAL = 0.12
 -- （防别的途径 Show 出来），跟数据无关，1s 足够。
 local POLL_INTERVAL = 1.0
 
+-- ⭐ 5.9.1 --DIAG：性能诊断开关。验证取物掉帧修复后，grep "[hslot][perf]" 统一删除本块
+-- 及三处 print（C 门禁跳过 / B 增量命中 / B 全量兜底）。
+local PERF_DIAG = true
+local perf_skip_count = 0
+local perf_full_count = 0
+local function PerfLog(tag, fmt, ...)
+    if PERF_DIAG then
+        print("[hslot][perf][" .. tag .. "] " .. string.format(fmt, ...))
+    end
+end
+
 -- 面板由 modmain 挂到 hslot_vault_root（controls 下，GetHUDScale 跟随）。
 -- 面板自身不缩放；只有 gridroot 缩 0.6，和简存的分层完全一致。
 
@@ -641,6 +652,38 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
     }))
     self.scrolllist:SetPosition(0, 0)
 
+    -- ⭐ 5.9.1-C：RefreshView 门禁（简存 terminalscrolllist.lua:421 同款 need_refresh）。
+    -- 官方 truescrolllist.lua:445 的 RefreshView 无条件对 items_per_view 个 widget
+    -- 全量调 update_fn；滚动每一帧 OnUpdate 都调 RefreshView → 每帧全量 apply。
+    -- 简存自拷了一份 TrueScrollList，加 need_refresh = force or 起始行变 or items 表换。
+    -- 这里不复刻官方函数体（避免升级失配），改为临时把 update_fn 换成 noop：
+    --   · 数据真变（SetItemsData 换表）/ 跨行滚动（start_index 变）→ 放行全量 apply
+    --   · 同一行内滚动（只有 row_offset 变）→ update_fn 走 noop，
+    --     但官方 RefreshView 其余逻辑（滚动条 marker、list_root 行内偏移）照常跑。
+    -- 收益：滚动时省掉每帧 ~80 次 VaultApply，且滚动手感与官方逐像素一致。
+    local noop_apply = function() end
+    local base_refreshview = self.scrolllist.RefreshView
+    self.scrolllist.RefreshView = function(slf, force)
+        local start_index = slf:GetIndexOfFirstVisibleWidget()
+        local need = force
+            or (start_index ~= slf.displayed_start_index)
+            or (slf.displayed_items ~= slf.items)
+        if need then
+            base_refreshview(slf)
+            slf.displayed_items = slf.items
+        else
+            -- ⭐ --DIAG：每 200 次跳过打一条，确认门禁在滚动/取物时真的生效
+            perf_skip_count = perf_skip_count + 1
+            if perf_skip_count % 200 == 1 then
+                PerfLog("C", "RefreshView 跳过 apply 累计=%d start=%d", perf_skip_count, start_index)
+            end
+            local real_apply = slf.update_fn
+            slf.update_fn = noop_apply
+            base_refreshview(slf)
+            slf.update_fn = real_apply
+        end
+    end
+
     -- ⭐ 5.7.2：数据未到时的加载动画 —— 复用官方 playerbadge 的旋转圆圈
     -- （images/avatars.xml::loading_indicator.tex + Widget:RotateTo 0→-360 循环）。
     -- 放在网格正中央、SetClickable(false) 不抢拖动/格子点击；数据一到就 CancelRotateTo+Hide。
@@ -761,10 +804,21 @@ local HslotVaultList = Class(Widget, function(self, owner, container_inst, theme
     self.onitemlose = function(_, data)
         if data ~= nil and data.slot ~= nil then
             self._items[data.slot] = nil
+            -- ⭐ 5.9.1-B：客机取物主路径 —— 单格增量，跳过全量刷新链。
+            -- 增量成功时同步指纹（GUID 序列已变），避免下一次事件被门禁误判为"没变"。
+            if self:_IncrementalRemove(data.slot) then
+                self._last_fp = self:ContainerFingerprint()
+                return
+            end
+            -- 增量不适用（筛选态/未就绪）→ 全量兜底
+            -- ⭐ --DIAG：确认哪些取物退化成全量（应为 0 或仅筛选态）
+            perf_full_count = perf_full_count + 1
+            PerfLog("B", "全量兜底 slot=%s filter=%s 累计=%d", tostring(data.slot), self.filter, perf_full_count)
+            self:QueueRefresh()
         else
             self:_RebuildMirror()
+            self:QueueRefresh()
         end
-        self:QueueRefresh()
     end
     container_inst:ListenForEvent("itemget", self.onitemget)
     container_inst:ListenForEvent("itemlose", self.onitemlose)
@@ -1334,15 +1388,53 @@ function HslotVaultList:ContainerFingerprint()
     local numslots = self.container ~= nil and self.container:GetNumSlots() or 0
     if items == nil or numslots <= 0 then return "nil" end
     local parts = {}
+    -- ⭐ 5.9.1：轻量指纹 —— 只拼 GUID 序列，不再每槽 StackOf() 读 netvar。
+    -- 客机取物会走这里，原写法 160 次 replica.stackable:StackSize()（netvar 读）
+    -- 叠在全量刷新链上。指纹的职责只是判断「物品增减/换位」：GUID 序列足够。
+    -- 堆叠数变化不推 itemget，但 ItemTile 自带 stacksizechange 监听会自己刷数字
+    -- （itemtile.lua:239 / Refresh :391），不需要靠这里触发全量 SetItemsData。
     for slot = 1, numslots do
         local item = items[slot]
-        if item ~= nil and item.GUID ~= nil then
-            parts[#parts + 1] = tostring(item.GUID) .. "_" .. tostring(StackOf(item))
-        else
-            parts[#parts + 1] = "0"
-        end
+        parts[#parts + 1] = (item ~= nil and item.GUID ~= nil) and tostring(item.GUID) or "0"
     end
     return table.concat(parts, ",")
+end
+
+-- ⭐ 5.9.1-B：单格增量移除 —— 客机取物的主路径。
+-- 取物事件自带 slot，只需：① 镜像清格（调用方已做）② 把缓存 data 对应位的 item 置空
+-- ③ 只刷那一个可见 cell ④ 更新计数文本。全程不跑指纹/统计/映射/SetItemsData 全量链。
+-- ⚠️ 只在 "全部" 筛选下走增量：筛选视图是压缩的（index ≠ slot，取物后物品会前移补位），
+--    增量无法正确维护压缩顺序 → 筛选态回退全量 RefreshData。
+-- ⚠️ 留洞语义：这里只清 item、不重排 _view_slots（和冻结布局一致，后面的物品不往前挤）。
+function HslotVaultList:_IncrementalRemove(slot)
+    if self.filter ~= "ALL" or self._last_data == nil or self._data_slot_index == nil then
+        return false
+    end
+    local idx = self._data_slot_index[slot]
+    if idx == nil or self._last_data[idx] == nil then
+        return false -- 该 slot 不在当前视图（如筛选态/未就绪），交回全量
+    end
+    local entry = self._last_data[idx]
+    if entry.item == nil then
+        return true -- 已空，无需刷
+    end
+    entry.item = nil -- 原地改：data 表引用不变 → 配合 5.9.1-C 门禁不触发全量 apply
+
+    -- 只刷当前可见的那一格（ idx → widget 下标 = idx - displayed_start_index ）
+    local list = self.scrolllist
+    local start = list.displayed_start_index or 0
+    local cell = list.widgets_to_update and list.widgets_to_update[idx - start]
+    if cell ~= nil then
+        VaultApply(list.context, cell, entry, idx)
+    end
+    -- ⭐ --DIAG：确认取物走的是单格增量（slot→idx→可见 cell 命中）
+    PerfLog("B", "增量移除 slot=%d → idx=%d cell_visible=%s", slot, idx, tostring(cell ~= nil))
+
+    -- 更新计数文本（沿用 RefreshData 的格式，避免两套格式漂移）
+    self._used_count = math.max(0, (self._used_count or 0) - 1)
+    local numslots = self.container ~= nil and (self.container:GetNumSlots() or 0) or 0
+    self.info:SetString(string.format("%s %d/%d", ICON_CHEST, self._used_count, numslots))
+    return true
 end
 
 function HslotVaultList:RefreshData(force)
@@ -1438,6 +1530,19 @@ function HslotVaultList:RefreshData(force)
         end
 
     self.scrolllist:SetItemsData(data)
+
+    -- ⭐ 5.9.1-B：缓存本次灌入的 data 表（原地引用，不再新建）+ slot→显示位映射，
+    -- 供 onitemlose 走单格增量。∀ display 位 i，data[i].slot 唯一（RebuildViewSlots 保证）。
+    self._last_data = data
+    self._data_slot_index = {}
+    for i = 1, #data do
+        local s = data[i].slot
+        if s ~= nil and self._data_slot_index[s] == nil then
+            self._data_slot_index[s] = i
+        end
+    end
+    self._used_count = used
+    self._shown_count = shown
 
     if self._scroll_top_until ~= nil and GetTime() <= self._scroll_top_until then
         -- 点了整理 / 切了筛选：直接回顶（本地操作，保留）
