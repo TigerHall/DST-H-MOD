@@ -2522,3 +2522,285 @@ end
   取物走 B 原地改表、引用不变 → 门禁挡住无谓 apply。两者靠"表引用是否变化"协同。
 - 诊断：临时 `[hslot][perf]` log（C 每 200 次跳过 / B 增量命中 / B 全量兜底），实测确认后
   `grep "[hslot][perf]"` 逐条删除并移除 `PERF_DIAG` 块。
+
+## §104 容器内物品的世界展示：OverrideSymbol 贴图 vs 克隆实体（2026-12-13 工坊源码实证）
+- **棱镜** `[DST] 棱镜`(1392778117) `chest_whitewood_big`：箱子动画自带 `slot1..slot8` /
+  `slotbg1..slotbg8` symbol，`shownum_l=8`（大柜）/3（小台）。服务端 `itemget`/`itemlose`
+  → `SetSlotImg(inst, data.slot)`，只处理 `slot <= shownum_l`。
+  `SetSlotImg` 从 `container.slots[slot]` 取图标：`item.drawimageoverride` →
+  `components.inventoryitem.imagename` → `prefab`；atlas 取 `inventoryitem.atlasname`，
+  **mod 物品必须 `resolvefilepath_soft(atlas)`**，内置物品走 `INVLIST`/`INVBUILDS` build override，
+  兜底 `GetInventoryItemAtlas(image..".tex")`；`inv_image_bg` 可覆盖 `slotbg`，空槽 `ClearOverrideSymbol`。
+  换皮肤 `pas.InitShowSlot_chest` 只补绘新增槽。源码 `scripts/prefabs/constructs_legion.lua:1577-1628, 1800-1875`、
+  `scripts/tools_sk_legion.lua:598-605`。
+- **景熹家居** `jx_bookcase`(3597024951)：6 格 cooker 容器（`acceptsstacks=false`，只收 `preparedfood`）。
+  预生成 6 个 `jx_decor_bookcase` 代理实体：`SetParent(inst.entity)` +
+  `Follower:FollowSymbol(inst.GUID, "swap_img"..i)` + `SetFinalOffset(1)`，`persists=false`。
+  `itemget` → `AddDecor`：`SpawnPrefab(data.item.prefab)` 克隆，`SetScale(.5)`、`SetFinalOffset(1)`、
+  `SetParent(decor.entity)`，加 `FX/NOCLICK/INLIMBO/outofreach`，`perishable:StopPerishing()` + `sg:Stop()`；
+  `itemlose` 只删克隆、真品留容器。源码 `scripts/prefabs/jx_bookcase.lua:18-56, 149-216`、
+  `scripts/jxmain/jx_containers.lua:1053-1079`。
+- **读档自动重绘**：官方 `Container:OnLoad`(:996-1005) 对每格 `GiveItem` → 推 `itemget{slot,item}`
+  （`GiveItem` :538/:547），两方案都不需要在 `OnLoad` 手动重建展示。
+- **取舍**：OverrideSymbol 零额外实体、只显示库存图标（不显示堆叠数，受 symbol 数量限制）；
+  克隆实体显示真实模型/动画，但每格 2 实体、必须清标签防拾取/腐败/AI，且只复制 prefab、
+  不复制腐烂阶段/皮肤等状态。两者都受 #54「已有物品叠加数变化不推 itemget」限制。
+- **任意物品 3D 展示的通用去副作用层**（官方源码实证）：`SpawnPrefab(item.prefab)` 后依次做
+  `Physics:ClearCollisionMask()`（官方 volume/fx 用法）；`persists=false` + `FX/NOCLICK/INLIMBO/outofreach`；
+  `inventoryitem.canbepickedup=false` + `islockedinslot=true`（防第三方扫描掉出真物，参考工坊 mk_clone）；
+  `perishable:StopPerishing()`；`sg:Stop()`；`brain:Stop()`（brain.lua:239）；
+  `locomotor:StopMoving()`；`CancelAllPendingTasks()`（entityscript.lua:1494，清 prefab 自带周期任务）；
+  按需 `RemoveComponent("container"/"burnable"/"propagator"/"hauntable"/"workable"/"cookable"/"fuel"/"trap"/"light")`。
+  外观同步用 `copy.AnimState:SetBuild(item.AnimState:GetBuild())`（`GetBuild()` 官方大量使用，含皮肤/熟食/腐烂 build）。
+  ⚠️ 克隆体不复制堆叠数；`itemget` 只在新格放入时推（#54），换皮/改数量需自己刷 build。
+
+## §105 活鱼展示：库存鱼 vs 活体鱼是两个 prefab（2026-12-13 官方源码实证）
+- 官方 `prefabs/oceanfish.lua:597-598`：活体 `oceanfish_small_1` 与库存 `oceanfish_small_1_inv`
+  **是两个不同 prefab**。容器里 `item.prefab` 以 `_inv` 结尾；要做"会游的鱼"必须
+  `SpawnPrefab(item.prefab:gsub("_inv$", ""))` 生成活体，否则只能得到 `flop_pst` 静态库存鱼。
+  `pondfish`/`eel` 只有库存版（`prefabs/pondfish.lua:195`），没有活体游动 prefab，只能静态展示。
+- 活体鱼自带 `brain`（`brains/oceanfishbrain.lua`）：`Wander(self, WanderTarget, getWanderDist(inst), ...)`
+  默认离 home **16** 单位；`getWanderData` 读 `inst.fish_def.wander_seek_dist`，
+  `getWanderDist` 读 `inst.fish_def.herdless_wander_dist`（都可在 brain 启动前改小）；
+  `OnInitializationComplete` 用 `knownlocations:RememberLocation("home", inst:GetPosition(), true)`。
+  `Wander:Visit` 用 `locomotor:GoToPoint`（`behaviours/wander.lua:43-194`），依赖地图寻路/水域，
+  陆地上不可控 → **展示柜建议停 brain、保留 SG 的 `idle_loop`，自己用周期任务改 Transform 限界移动**。
+- 活体鱼 `AnimState:SetSortOrder(ANIM_SORT_ORDER_BELOW_GROUND.UNDERWATER)` +
+  `SetLayer(LAYER_WIP_BELOW_OCEAN)`（`oceanfish.lua:328-329`），陆地展示必须复位
+  `SetSortOrder(0)` + `SetLayer(LAYER_WORLD)`（官方 `boatleak.lua:161-163` 同款），否则被地面遮住。
+- 活体鱼还需剥掉 `oceanfishable`（防鱼钩）、`timer`、`herdmember`、`knownlocations`、`eater`、
+  `weighable` 等；**不能调 `sg:Stop()`**，否则没有 `idle_loop` 游动动画。
+- 父实体坐标是局部坐标：`SetParent` 后 `Transform:SetPosition(x,0,z)` 是相对父体
+  （官方 `abigailforcefield.lua:13-14` 实证），所以限界框可直接写成相对展示台的局部范围。
+
+## §106 水族箱式游动展示：通用 FX + AddOverrideBuild + FollowSymbol（工坊 3592711432 源码实证）
+- 该 mod 源码混淆：`scripts/bigxian/bigxian_1.lua` 是 `DW_000xxx` 字符串字典，
+  `prefabs/bigxian_aquarium.lua` 里所有 `bigxian["DW_000"..(a+b)]` 都要查表替换才能读。
+- **核心不是 SpawnPrefab 活鱼**，而是自建极简 FX：`bigxian_aquarium_fx` 只有
+  Transform/Network/Follower/AnimState，bank/build=`bigxian_aquarium`，播 `fish_idle` /
+  `fish_idlel`，`FX/NOCLICK/NOBLOCK`、`persists=false`（源码 :270-290）。彻底绕开活鱼的
+  brain/物理/水下层级/鱼钩坑，比 §105 的"停 brain 留 SG"更干净。
+- 喂鱼走 `trophyscale` 的 `Compare` 回调（:149-165）：记下
+  `{prefab, build=item.AnimState:GetBuild(), guid, weight, owner...}`，**真物品 Remove()**，
+  再 `SpawnPrefab("bigxian_aquarium_fx")`；首次 `move`（:254-261）做
+  `fx.AnimState:AddOverrideBuild(data.build)` + `SetParent(owner.entity)`，
+  然后 `fx.Follower:FollowSymbol(owner.GUID, "glass", x, y, 0, true, nil, 4)`。
+  动画包实证：`anim/bigxian_aquarium.zip` 的 build.bin 含 `fish_body/fish_eye/fish_fin/
+  fish_head/fish_mouth/fish_tail/glass`，anim.bin 含 `fish_idle/fish_idlel` —— 鱼 build 提供
+  同名 symbol，所以 override 后就是"鱼在游"。
+- 限界游动：随机目标 `x=math.random(-345,345)`、`y=math.random(100,560)`（**动画单位，
+  1=1/100 世界单位**，即约 ±3.45 / 1~5.6 世界单位），10 秒换一次目标（:112, :115-118）；
+  0.1 秒周期任务（:93-109）按 `speed=random(20,50)*0.1` 线性插值 x/y 并实时
+  `FollowSymbol(...,"glass",x,y,...)`；方向靠播 `fish_idle` 或 `fish_idlel` 切换；
+  全部鱼到位后自动 `Cancel()` 游动任务省 CPU。`idx=4` 是同名 `glass` symbol 的第 4 个索引。
+- 存档只存 `bigxian_item_datas`，`OnLoad` 重建 FX；拆水箱走 `SpawnItemFromData + Launch2`
+  把真鱼丢回地面；只保留最后 50 条（:73 `max(#datas-50+1,1)`）。
+- **可复用结论**：想要"任意物品的动画展示"，优先做"自建带符号动画 + `AddOverrideBuild(物品build)`"
+  的 FX，而不是克隆 prefab；前提是物品 build 里有与动画符号同名的 symbol。鱼的 build 天然有
+  `fish_*` 符号，普通物品没有 → 静态展示可退化为棱镜式 `OverrideSymbol` 库存图标。
+- **"无限格子保鲜"真相**（同 mod :149-174, :238, :121-138）：鱼缸**没有 container 组件**，
+  自维护普通 Lua 数组 `components.trophyscale.bigxian_item_datas`，`OnSave/OnLoad` 存整表；
+  展示窗口只取最后 50 条（`QG00QGO = max(#datas-50+1,1)`），更早的只存不显示 → 存储无上限。
+  喂入时真物品 `Remove()`，只留 `{prefab, build, guid, weight, owner...}` 纯数据快照，
+  没有 perishable 实体在世界上 → 不会腐烂；取回走 `SpawnItemFromData`，官方只恢复
+  `weighable`（`components/trophyscale.lua:96-113`），**perishable 是新 prefab 满新鲜重开**
+  （`oceanfish.lua:490-492`）→ 实际是"返鲜"而非原样保留。
+- **锤子行为**：挂在 `workable.workmultiplierfn`（官方 `components/workable.lua:132-133`
+  `numworks = numworks * fn(inst, worker, numworks)`）。有鱼时每次 `table.remove` 最后一条、
+  删对应 FX、`SpawnItemFromData` + `Launch2` 丢回地面，然后 **`return 0`** → numworks=0，
+  缸不掉血；无鱼时若戴帽/有装饰先 `UnequipHat`/`DropAllDecor`，之后 **`return 1`** →
+  `workleft=9` 一锤打碎。鱼全吐完时 Cancel `_task` 与 `_swimtask`。
+
+## §107 发光活物圈养：真实 prefab + 限界 Brain vs 鱼缸 FX（2026-12-13 实证）
+- 建家党狂喜(2928810007) 的 `zxlightcrab` 走**真实生物**路线：`zxfarm:AddAnimal`
+  （`components/zxfarm.lua:132-152`）`SpawnPrefab(animal)` + `zxbindable:Bind(bindId)` +
+  `zxanimal:SetFarmPosition(x,y,z)`；`brains/zxanimalbrain.lua` 只挂一个 `LimitWander`
+  节点，home 取 `ZxGetFarmHost(inst):GetPosition()`。
+  `behaviours/zxwander.lua:46-56` 在 home 周围取随机 `dx,dz ∈ [min,max]`（带随机正负），
+  用 `locomotor:GoToPoint(point)` 移动；`lightcrab` 的范围随 `zxupgradable:GetLv()` 放大
+  （`max=3.5+lv, min=1+lv`），其他动物乘 `ZXTUNING.FARM_AREA`。删 host 时 `zxbindable`
+  会一并移除绑定动物。这就是"指定范围圈养"的成熟实现。
+- **发光是实体自带的 `Light`**：官方 `prefabs/lightflier.lua:416,432-436`
+  （半径1.8/强度.5/衰减.7/色237,237,209）、`prefabs/lightcrab.lua:36,52-56`
+  （半径1/强度.75/衰减.5/色125,125,125）、`prefabs/lightbulb.lua:19,31-35`
+  （半径.5/强度.5/衰减.7/色237,237,209）。真实生物 prefab 保留 Light 即天然发光；
+  ⚠️ `lightbulb.lua:10-12,76-77` 的 `OnPutInInventory` 会 `Light:Enable(false)`，
+  所以从"已放进容器"的物品读 `Light:IsEnabled()` 会得到 false，别据此判定它不发光。
+- **鱼缸 FX 覆写对光虫/光蟹不直接生效**：官方 anim 包 `lightcrab` 的 build 符号是
+  `body/shell/eye`，`lightflier` 是 `body_full/leye/lightbulb`，与鱼缸动画的 `fish_body...`
+  不同名 → `AddOverrideBuild` 找不到对应 symbol。`AddOverrideBuild` 前提是
+  **物品 build 与展示动画 symbol 同名**（鱼恰好满足）。要套鱼缸方案必须自制带这些符号的动画。
+- **选型**：要保留原生发光+原生走动动画 → 用 zxhouse 式真实生物 + 自定义限界 Brain；
+  鱼缸 FX 式适合鱼/静态物品且可完全控制范围，但发光要自己给 FX `entity:AddLight()`
+  并从预设表抄参数（半径/强度/衰减/颜色），光会跟随挂点移动。
+
+## §105 简存「高性能模式」是假开关 + 客机掉帧架构定位（2026-12-13）
+- ⚠️ **别被 modinfo 宣传误导**：简易存储 3383078008 的 `performance`（高性能模式，默认启用，
+  "100+ 容器不卡"）是**纯展示配置项**——两版源码（workshop 26.02.11 / DST-learn 旧版）全局
+  grep `performance` 只在 modinfo.lua 出现；modmain.lua 只读 `wirelessterminal`/`linkradius`/
+  `tech2`，**从不 `GetModConfigData("performance")`**。没有代码分支，关不掉也调不了。所谓
+  "高性能"是假容器架构本身的属性，不是某个可抄的开关。
+- **客机取物掉帧定位法**：先看 `[hslot][perf]` 类诊断——若增量命中率 100%（本例 1778 次增量 /
+  0 次全量）且 UI 构造 0ms，则 UI 层已到极限，瓶颈在引擎 netvar 层，继续压 UI 是无效劳动。
+  与历史对照实验互证：蓝眼退回官方原生 160 格（不换皮）客机一样卡 → 卡顿与显示层无关。
+- **hslot 池膨胀铁律复述**：`hslot_container.lua` 全局抬 `containers.MAXITEMSLOTS=160`，
+  官方 `container_classified.lua:1057` 在 SetPristine 前按该常量给**每个** classified 建池
+  （官方默认 20 → ×8）。全服所有带 container 的实体都受影响，这是客机复制结构膨胀的根。
+- **"只给大容器扩池"走不通**：`SpawnPrefab("container_classified")` 是固定名
+  （`container_replica.lua:23`），构造时 parent 还没 attach（:24 才 SetParent），拿不到容器类型；
+  两端 netvar 编号须严格一致，无法按容器类型动态定池大小。唯一动态法 = 复制整个 classified
+  prefab（≈1100 行）改写，升级必失配，成本接近假容器重写。
+- **取舍结论**：假容器（简存式）能把池压回 20、减轻但**不能根治**（用户实测简存也掉帧，只是更轻），
+  代价是 13+ RPC、制作识别 hook（`hook.lua:342-460`）、皮肤/耐久/湿度手工镜像
+  （`fakeitem.lua:13-74`，游戏新增字段会漏）、单包大小上限（解析失败弹窗 `ui.lua:198-229`）。
+  在 UI 已到位的前提下，优先选"保留真容器 + 最小减负"，不要为不确定的收益重写整个视图层。
+
+## §107 雕塑台式「按需复制蓝图」：craftingstation + nounlock 配方（2026-12-13 无头实测 PASS）
+**需求形态**（区别于 jx_typewriter 开箱按钮）：手持蓝图交给工作站 → 制作栏只出现这一张的复制配方
+→ 点一下消耗材料做一张。解决旧版「擦除→UnlockRecipe(nounlock=false)→全服制作栏堆几百个配方」。
+- **核心机制**（官方 `builder.lua:277-296`）：靠近 prototyper 时，只把 `recipe.nounlock==true`
+  且被该 prototyper 的 `craftingstation:LearnItem(item,recipe)` 认领的配方加进 `self.station_recipes`
+  （注释原文 "only nounlock recipes can be unlocked via crafting station"）。所以复制配方必须
+  `nounlock=true` + `actionstr="CARTOGRAPHY"` + 靠 LearnItem 认领 → 每张桌只显示自己放入的蓝图，
+  离开桌子就消失，不堆制作栏。可制作判定见 `builder.lua:674`/`:980`（KnowsRecipe 放行）。
+- **蓝图复制保真**：产品用通用 `blueprint`，`builditem` 事件里灌 `data={recipetouse=recipe,
+  is_rare=(recipe.level 有 >=10)}`，调 `newbp.OnLoad(newbp,data)`（`blueprint.lua:11-27` 读这俩字段，
+  设 teacher/名字/稀有 bank）。不要在放入时动态注册配方——见下方坑。
+- **trader 收蓝图**：`AddPrefabPostInit` 加 `craftingstation`+`trader`（`acceptnontradable=true`），
+  两端加 `trader`/`alltrader` tag（客户端 GIVE 才显示）；`SetAbleToAcceptTest(inst,item,giver,count)`、
+  `onaccept(inst,giver,item)`（源码 `trader.lua:104/129` 确认签名）；onaccept 里
+  `cs:LearnItem(tpl_prefab, rname)` + `giver.components.builder:EvaluateTechTrees()`（方法存在，builder.lua:235）。
+- **砸桌/烧毁掉模板**：hook `workable.onfinish`（字段名确认，workable.lua:30/177）先掉后清，
+  `ListenForEvent("onburnt")` 同样处理；`cs:GetItems()`（craftingstation.lua:24，服务端有！区别 §102
+  的 container 没有 GetItems）逐个 `SpawnLootPrefab` 后 `ForgetAllItems`。
+  ⚠️ 模板 prefab 用 `xxx_blueprint`（自带 recipetouse，掉出保真）；通用 `blueprint` 掉出会随机。
+- **⚠️ 坑1（无头实测）**：配方注册**不能**放在 `AddGamePostInit` 里——专服/WORLDGEN 的 env 与最终 sim
+  不一致，注册进的 AllRecipes 在 sim 测试里读不到（candidate 能匹配 343 个但最终 AllRecipes dupcount=0）。
+  改在 modmain **顶层**（加载期）注册才进最终 AllRecipes。
+- **⚠️ 坑2（无头实测）**：顶层注册时**别判断 `Prefabs["xxx_blueprint"]`**——专属蓝图 prefab 由
+  blueprint.lua 在 prefab 加载阶段（更晚）动态生成，顶层时机还没注册→候选恒为 0。产品用通用
+  blueprint + builditem 灌数据，本就不依赖专属 prefab，改用「`recipe.level` 有 >0」判断普通配方即可
+  （顶层实测注册 343 个）。
+- **验证**：`参考代码/dst_modtest.py --dst <game> <mod> --script <lua>`，TEST 契约见 §102；
+  本例 16 条断言全 PASS（配方 nounlock/product/cost、desk 组件、trader 认领、OnLoad 保真、砸桌掉出），
+  日志无 LUA ERROR、Version 与磁盘一致。GIVE 交互/客户端 UI 属客户端级，无头不覆盖。
+
+## §108 官方活鱼：游动 / 扑腾 / 发光（oceanfish 源码实证）
+- 活体 `oceanfish_small_8` 自带 SG `SGoceanfish`：`idle` 状态播 `idle_loop`（循环游动）；
+  `PushEvent("dobreach")` → `breach` 状态（`SGoceanfish.lua:15-19,263-306`），播
+  `breach_pre` + `breach`、生成 `fish_def.breach_fx` 水花、`Physics:SetMotorVelOverride(1.5,0,0)`，
+  动画播完清 motor 回 idle —— 这就是官方"扑腾/跃出水面"。
+- 库存 `*_inv` 的扑腾是 `Flop()`：`flop_pre` → `flop_loop`×1~4 → `flop_pst`，
+  并在特定帧播 `dontstarve/common/fishingpole_fishland`（`oceanfish.lua:23-48`）。
+- 发光来自 `fish_def.light`：`oceanfish_small_8` 在 `oceanfishdef.lua:552` 定义
+  `r=0.6, i=0.5, f=1, c={235/255,165/255,12/255}`。⚠️ 活体出生时
+  `Light:Enable(false)`（`oceanfish.lua:283-290`），只有被抛射出水才 Enable(true)
+  （`oceanfish.lua:120-133`）→ **展示用活体必须手动 `Light:Enable(true)`**；
+  库存 `*_inv` 建了 Light 但不显式 Enable（默认开启）。
+- 圈养选型：要"官方游动 + 官方扑腾 + 发光"就用**真实活体 + 限界 Brain**（§107 套路），
+  保留 SG/Light/Physics/locomotor、只换 brain，周期 `PushEvent("dobreach")`；
+  复位 `SetLayer(LAYER_WORLD)` + `SetSortOrder(0)` 防被地面遮挡。鱼缸 FX 式（§106）
+  范围最可控，但扑腾动画要自建、发光要自己 AddLight。
+
+## §109 水下鱼剪影的根源与陆地水池方案（2026-12-13 官方源码实证）
+- 剪影不是贴图问题，是**渲染层级**：官方活体鱼默认
+  `AnimState:SetSortOrder(ANIM_SORT_ORDER_BELOW_GROUND.UNDERWATER)` +
+  `SetLayer(LAYER_WIP_BELOW_OCEAN)`（`oceanfish.lua:328-329`）；
+  `LAYER_WIP_BELOW_OCEAN=2`、`LAYER_WORLD=6`（`constants.lua:60-68`），
+  水面覆盖层夹在中间 → 鱼被水色/暗化遮成剪影。
+- 官方自己在跃出水面时切实体：`SGoceanfish.lua:50-66` 的 `SetBreaching(inst, true)` 做
+  `Transform:SetTwoFaced()` + `SetSortOrder(0)` + `SetLayer(LAYER_WORLD)` + `Light:Enable(true)`；
+  落回水里再切回 sixfaced/UNDERWATER/BELOW_OCEAN/Light off。
+  ⚠️ **`dobreach` 的 `breach` 状态会自己调用 `SetBreaching(true)`→`false`**，
+  所以展示池里如果希望鱼一直实体，必须在 `breach` 结束后再强制切回
+  `LAYER_WORLD` + 开灯（可用 `PushEvent("dobreach")` 包一层 `DoTaskInTime` 复位）。
+- **陆地水池做法**：池子放在非 ocean 地形，鱼照样 `SpawnPrefab(活体)`，
+  强制 `SetTwoFaced()` + `SetSortOrder(0)` + `SetLayer(LAYER_WORLD)` + `Light:Enable(true)`；
+  因为地形没有 ocean overlay，鱼就是实心彩色。前方玻璃/池沿若要挡住鱼，
+  给池沿更高 sort order 或让鱼 `FollowSymbol` 到池体符号（同 §106 鱼缸思路）。
+- 活鱼 `locomotor.pathcaps = {allowocean=true, ignoreLand=true}`（`oceanfish.lua:345`），
+  陆地上官方寻路不适用；水池展示建议用脚本限界插值（§106）或自写 `LimitWander`
+  且不要依赖 `FindSwimmableOffset`，别直接套官方 oceanfishbrain。
+
+## §110 官方池子与陆地圈养清单（2026-12-13 源码实证）
+- **官方池子都没有展示格**：`grotto_pool_big`（`prefabs/grotto_pool_big.lua`）只有
+  `watersource` + 子物体（瀑布/月岩） + 注册水声；`hermithotspring` 有 `bathingpool`/
+  `bathbombable`/`watersource`/`heater`；`hotspring` 同样 `bathingpool`+`watersource`
+  （`prefabs/hotspring.lua:373-396`）。都不是 container，要展示必须自己加容器 +
+  展示实体管理。玻璃池体是 `moonglasspool_tile`，`LAYER_BACKGROUND` + sort order 3。
+- ⚠️ **活海鱼睡觉会消失**：`oceanfish.lua:181-189` 的 `HandleEntitySleep` 在没有
+  `homeseeker.home` 时直接 `inst:Remove()`；`OnEntitySleep` 延迟 0.1s 调用它。
+  陆地水池展示必须 `inst.entity:SetCanSleep(false)`（官方 `prefabutil.lua:9` 等大量用法），
+  否则玩家走远后鱼被删。
+- **pondeel 只有库存版**：`pondfish.lua:191-196` 的 `pondeel` 走 `commonfn`，
+  只有 `flop_task`（:153）定时扑腾，没有活体游动 prefab → 水池里只能静态/扑腾展示。
+- **wobster 两种变体**：`wobster_sheller` 是水里版（默认 UNDERWATER 层 + `brain_water`
+  + `pathcaps ignoreLand`，`wobster.lua:97-98,185-186,204,215-216`）；
+  `wobster_sheller_land` 是陆地版（sort 0 + `LAYER_WORLD` + `SGwobsterland` +
+  `brain_land`，`wobster.lua:119-120,406-407`）→ **陆地水池优先用 land 版**，无剪影问题。
+- 小动物（lightcrab/lightflier）沿用 §107 真实生物 + `LimitWander`；同样建议
+  `SetCanSleep(false)` 防展示体被休眠逻辑处理。
+- 补充：`wobster_moonglass` 同样有 land 版 `wobster_moonglass_land`
+  （`wobster.lua:428,535-537`），陆地水池用它；`pondfish`/`pondeel` 是纯库存淡水鱼
+  （`pondfish.lua:174-196`），只有 `flop_task` 扑腾、没有活体游动 prefab → 池里只能
+  静态/扑腾展示，但它们不设 UNDERWATER 层，所以没有 ocean overlay 剪影问题。
+
+## §111 展示生物防捕捉 / 动画保留（2026-12-13 官方源码实证）
+- 捕虫网 `ACTIONS.NET` 的目标筛选（`playercontroller.lua:2083,2152-2162`）：
+  `FindEntity(inst, 5, ValidateBugNet, {"_health","net_workable"}, TARGET_EXCLUDE_TAGS)`，
+  其中 `TARGET_EXCLUDE_TAGS = {"FX","NOCLICK","DECOR","INLIMBO","stealth"}`。
+  → 展示体加 **`FX/NOCLICK/INLIMBO`** 任一即可让捕虫网搜不到；也可拆 `workable`
+  组件或把 work action 改掉，去掉 `net_workable` 标签。
+- 陷阱 `components/trap.lua:184-206`：`CanTargetBeTrapped` 要求
+  `inventoryitem.trappable` 或 `lootdropper.trappable`；搜索排除
+  `TRAP_NO_TAGS = {"INLIMBO","untrappable"}` → **INLIMBO 或 `untrappable` 标签**挡住陷阱。
+- 玩家拾取/敲击同样用 `TARGET_EXCLUDE_TAGS`（`playercontroller.lua:2083-2091`），
+  所以 FX/NOCLICK/INLIMBO 一并防止活捉、拆除、敲击。
+- **动画保留**：展示用真实生物只要**不调 `sg:Stop()`**、不拆 `animstate`，
+  原 SG 的 `idle`/`walk`/`eat`/`stunned` 等动画全部照常播（`SGlightcrab.lua:38-175`）；
+  换 `LimitWander` Brain 只改移动决策，不改动画。`Transform:SetTwoFaced()` 是给海鱼
+  强制实体层时用的（官方 breach 同款）；光蟹/光虫**保持原 facing**，别乱改。
+
+## §112 官方 trophyscale_fish 展示原理（2026-12-13 源码实证）
+- **不生成鱼实体**：和 §106 鱼缸同源技巧——`inst.AnimState:AddOverrideBuild(data_new.build)`
+  + 自身动画 `fish_idle`（`trophyscale_fish.lua:127-156`）。鱼 build 的 `fish_*` 符号对上
+  `scale_o_matic` 动画，所以秤上就是那条鱼的模型；播 `placefish`/`replacefish` 过渡后
+  `PushAnimation("fish_idle", true)` 循环。换鱼时 `ClearOverrideBuild(旧build)` 再 Add 新的。
+- **单槽 trophy**：`trophyscale` 组件只有 `item_data` 一个（`components/trophyscale.lua`），
+  `Compare` 只允许**更重**的鱼替换旧的（:57-90）；旧鱼经 `DropItem` + `Launch2` 丢回地面。
+  鱼缸 mod 是把它改成数组才做到无限格。
+- **官方保留新鲜度**：`comparepostfn`（`trophyscale_fish.lua:172-176`）把
+  `perishable:GetPercent()` 存进 `item_data.perish_percent`；`onspawnitemfromdata`（:87-93）
+  取回时 `SetPercent(存的值)`。鱼缸 mod 没抄这两条，所以是"返鲜"。
+- 其他：`SetDigits` 用 `OverrideSymbol("column"..i, "scale_o_matic", "number"..digit..色)`（:72-85）；
+  `accepts_items=false` 在称重动画期间挡住连续投喂；`SetItemCanBeTaken(false)` 禁普通取物；
+  拆/烧/砸都 `SpawnItemFromData`+`Launch2` 返还。`onload`（:268-288）重新
+  `fish_idle`+`AddOverrideBuild`+`SetDigits`，不需要额外同步 netvar。
+
+## §106 大容器取物：拦官方 ContainerWidget 回调的正确姿势 + 600格MOD分页优化（2026-12-13）
+- **漏网点**：hslot 大容器换皮后只 hook 了 `ContainerWidget:Refresh`，但官方 `OnItemGet/OnItemLose`
+  （containerwidget.lua:252/287）仍在取物时跑 `ItemTile(item)` 新建 + 飞入动画 + `RefreshButton`；
+  `HideContents` 只藏可见性、不摘事件回调。取物那一帧两套回调并行跑，是 A+B+C 之外的残留开销。
+- **正确拦法**（hslot 6.0.1 P0）：在 `AddClassPostConstruct("widgets/containerwidget")` 里替换方法即可：
+  ```lua
+  local old_OnItemGet = self.OnItemGet
+  self.OnItemGet = function(w, data, ...)
+      if w.container ~= nil and VAULT_THEMES[w.container.prefab] ~= nil then return end
+      return old_OnItemGet(w, data, ...)
+  end
+  -- OnItemLose 同构
+  ```
+  ⚠️ 官方事件注册的是 `function(inst,data) self:OnItemGet(data) end`（:122-126），闭包调 self 方法 →
+  替换方法生效，不用动 ListenForEvent。判据用 container.prefab（与 Refresh hook 一致）。
+  ⚠️ 整理走服务端 `DoWidgetButtonAction`，不依赖这两个客户端回调，拦掉不影响整理/存档/6色增强。
+- **600 格 MOD 3817537568（Phantom Paged Storage Chest）实现真相**：
+  - 也抬池：`scripts/prefabs/fusion_box.lua:167` `MAXITEMSLOTS = max(..., 600)`，没绕开 netvar 膨胀；
+    "600 格"不是黑科技。
+  - 600 = 5 页 ×120（`box_pages.lua` `PAGE_SLOT_COUNT=120`，`PageBounds`/`PageOfSlot` 映射，
+    `page_count` 配 1/3/4/5 页）。
+  - 四招：①分页只刷当前页；②`class.OnItemGet`(:2028) 跨页 slot 直接 return；③`FbRefreshPageSlice`(:1856)
+    游标分片，每 `FB_PAGE_SLICE_GAP=0.1s` 刷 `FB_PAGE_SLICE=16` 格；④切页 `need_new>30` 才批量建 tile。
+  - 它 hook 了 OnItemGet 但**没** hook OnItemLose。
+  - 对 ScrollingGrid 架构：①②我们已等价具备（只刷可见格 / cell_visible 短路）；③分片需在引擎
+    `RefreshView` 内插游标，不复刻 677 行做不到，且取物已单格增量（只刷 1 格）→ 分片对取物无益，
+    仅为首开/切筛选服务，收益边界有限，不要为此引入高风险复刻。

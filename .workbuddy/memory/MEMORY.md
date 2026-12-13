@@ -4,6 +4,7 @@
 
 ### DST API 调用
 - 写任何 DST API 前先查 `~/.workbuddy/skills/dst-mod-dev/references/verified-api-calls.md`（已验证写法），命中直接抄；查不到再翻 `api-quick-reference.md`
+- **新写的 API 一律用无头端测试**（用户 2026-12-13 明确要求）：凡新增/改动 API 调用，写完先用 `参考代码/dst_modtest.py` 跑无头专服 TEST 断言，不要只靠 lua_lint/源码核对交付；测试脚本放 `.workbuddy/tmp/`，断言覆盖入口+关键分支，通过后再回写文档
 - 每验证成功一个新 API、每踩一个新坑 → 当场回写 `verified-api-calls.md` + `pitfalls.md`（技能三副本同步）。专家 agent 定义与三份 SKILL.md 均已写入此规则
 
 ### 版本管理

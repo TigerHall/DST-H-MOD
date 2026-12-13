@@ -140,6 +140,9 @@ on-disk `modinfo.lua` before interpreting any diagnostic output.
 及各级「能证明 / 不能替代」见 `references/verification-ladder.md`。
 
 - 纯规则/数值 → Lua 合约级；prefab 注册/资源 → 至少专服启动级。
+- **⭐ 新写/改动的 API 一律无头端实测**（用户 2026-12-13 强制）：不信 lua_lint/源码核对，用
+  `参考代码/dst_modtest.py --dst <game> <mod> --script <test.lua>` 跑无头专服 TEST 断言，覆盖入口+关键分支；
+  TEST 契约（After/Fail/Done 只调一次）见 `references/verified-api-calls.md` §102，实例见 §107。
 - 服务端 RPC / 存档 → 专服定向行为 + **实际保存并重启隔离存档**（手调 OnSave/OnLoad 只算合约）。
 - UI / 操作手感 → 独立客户端 + 主机/专服；视听只对测过的分辨率/设备负责。
 - 无头专服：`dontstarve_dedicated_server_nullrenderer_x64 -console -cluster <cluster> -shard Master`；

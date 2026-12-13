@@ -1,7 +1,7 @@
 {
   "source": "C:\\Users\\hehu\\.workbuddy\\plugins\\marketplaces\\my-experts\\plugins\\dst-mod-expert",
   "version": "2.2.4",
-  "synced_at": "2026-12-11 21:43:34",
+  "synced_at": "2026-12-13 12:27:19",
   "files": {
     ".codebuddy-plugin/plugin.json": "e149efe846b767d80e160105f6a45055b5bb3d6dd3af639df407804662359445",
     "agents/dst-mod-expert.md": "ff8e2a32aa443d78a86e5342c26499c9fc3f5b5cd344ac02c2443079a0f29284",
@@ -21,7 +21,7 @@
     "skills/dst-mod-dev/references/pitfalls.md": "c45a25fab7a789c958cde71f39bf978c50e297471590b58015e3bc26f89bc382",
     "skills/dst-mod-dev/references/static-check.md": "dfd57094f12330bd623be70d3aeed289003696048de8153426ab474e5bfd9305",
     "skills/dst-mod-dev/references/verification-ladder.md": "8ba4c0844ec18f955f3490e316c31d66859378e8f80d7dd92a0ac990f1e00264",
-    "skills/dst-mod-dev/references/verified-api-calls.md": "c5fcda076233cdf3198b31656a8aeba12382334167a3496420126fd2aaea9996",
+    "skills/dst-mod-dev/references/verified-api-calls.md": "cff87b4af3a59473d22e0cada43f8c2ca73bcba5c2a1a92a0cd8477b33c6e507",
     "skills/dst-mod-dev/scripts/dedicated_test_commands.txt": "6da6e48161cb9708d272bac758a695dd4214010e6f4d6f0d12dede9a6b9e8a33",
     "skills/dst-mod-dev/scripts/dedicated_test_template.bat": "0a6eb17d404f15373eeefc66e091b90c579aa913ec9d07a819f86c504febe2fb",
     "skills/dst-mod-dev/scripts/dedicated_test_template.sh": "1257048b8ca679180e504c9710806bfa71356268e5d8f29066bb1d193d154c68",
@@ -29,7 +29,7 @@
     "skills/dst-mod-dev/scripts/lua_lint.py": "f1f300f5b435856ba7d81fb146b02cfe15f04bd34c4777a7b06a619bb12b851a",
     "skills/dst-mod-dev/scripts/sync_workshop_mods.py": "b2ce2c7eb42c825e4525af02453c79b43cbd3684b3464203321d4b96e06a3664",
     "skills/dst-mod-dev/scripts/update_official_source.py": "cda3b47d6960dfc3d92834f7c423b19f0baab60e56aeb3f52c0c9d016bec71c8",
-    "skills/dst-mod-dev/SKILL.md": "12aabbfaeb310eb908350205fb748fc631c96003f9f23deb9f3d6dcf0197eb2f",
+    "skills/dst-mod-dev/SKILL.md": "2141053069c9cbd6ec7a35e5710d1cab84f2cb7b6c2a81e26e8cd21ad5871f9e",
     "skills/专家包版本管理与上传避坑/SKILL.md": "a2d2b490b51a6e3364ee02274b8fb214f3ea7a0079a70a0ead90302e40a67444"
   }
 }
