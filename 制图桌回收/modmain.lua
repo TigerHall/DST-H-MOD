@@ -358,3 +358,35 @@ AddPlayerPostInit(function(inst)
         end
     end)
 end)
+
+-- ===== 遗忘命令（控制台 ~ 键）=====
+-- c_hcart_reset()：清空所有已擦除解锁的 reissue 配方，让制作栏恢复干净。
+-- 必须同时做两件事，否则重登会被世界组件重新解锁：
+--   ① 对每个在线玩家 builder:RemoveRecipe（服务端会同步 replica，客户端制作栏即时消失）
+--   ② 清空世界组件 unlocked 表（断掉"玩家加入→重新解锁"的来源）
+-- 只认 reissue_ 前缀，不误删官方配方和其他 mod 配方。
+GLOBAL.c_hcart_reset = function()
+    if not TheWorld or not TheWorld.ismastersim then
+        print("[hcart] c_hcart_reset 只能在服务端执行")
+        return
+    end
+    local comp = TheWorld.components.hmod_carto_erased
+    if comp == nil then
+        print("[hcart] 世界组件不存在，无需重置")
+        return
+    end
+
+    local removed = 0
+    for rname in pairs(comp:GetAllUnlocked()) do
+        if type(rname) == "string" and rname:match("^reissue_") then
+            for _, player in ipairs(AllPlayers or {}) do
+                if player and player.components.builder then
+                    player.components.builder:RemoveRecipe(rname)
+                end
+            end
+            comp:GetAllUnlocked()[rname] = nil
+            removed = removed + 1
+        end
+    end
+    print("[hcart] c_hcart_reset 已遗忘 " .. removed .. " 个重制配方，制作栏已刷新")
+end

@@ -48,21 +48,24 @@ end
 -- 基础信息
 name = en_zh("H-Cartography Desk Enhancement", "H-制图桌强化")
 author = "hehu"
-version = "2.1"
+version = "2.2"
 
--- 动态版本号展示
+-- 动态版本号展示（ver_line 末尾显式 \n：[[ 后紧跟的首换行会被 Lua 忽略，
+-- 所以不能靠 [[ 的换行让版本号独占一行，必须在这里拼）
 local ver_line = "V" .. version .. "\n"
 local en_desc = ver_line .. [[
-Erasable paper recycling & random blueprint crafting at the cartography desk.
-- Erase any paper (blueprint/recipe card/sketch/pirate map/fishing advert/costume pattern) to unlock its reissue recipe — world-persistent, shared across all desks.
-- Read a blueprint to personally unlock its reissue recipe.
-- Optional random blueprint / random recipe card / draw-known-blueprint recipes (configurable).
+󰀔 Erase paper to unlock reissue recipes (server-wide)
+󰀏 Read a blueprint to unlock your own reissue recipe
+󰀩 Optional random blueprint & recipe card recipes
+󰀯 c_hcart_reset() forgets all reissued recipes
+All features can be toggled individually 󰀏
 ]]
 local zh_desc = ver_line .. [[
-制图桌擦拭回收 & 随机蓝图制作。
-- 擦除 6 种纸（蓝图/食谱卡/草图/海盗地图/渔具广告/礼服款式）→ 解锁对应的重制配方（世界持久化，全服共享）。
-- 阅读蓝图 → 个人解锁该蓝图的重制配方。
-- 可选的随机蓝图/随机食谱卡/绘制已知蓝图配方（配置项控制）。
+󰀔 擦除纸张解锁重制配方，全服共享
+󰀏 阅读蓝图解锁本人重制配方
+󰀩 可选随机蓝图/食谱卡/已知蓝图配方
+󰀯 控制台 c_hcart_reset() 遗忘全部配方
+所有功能均可单独开关 󰀏
 ]]
 description = en_zh(en_desc, zh_desc)
 
