@@ -3321,6 +3321,29 @@ if not GLOBAL.TheNet:IsDedicated() then
       return old_Refresh(self, ...)
     end
 
+    -- ⭐ 5.9.2-P0：拦掉官方 OnItemGet/OnItemLose（参考 600 格 MOD 3817537568）。
+    -- 官方 containerwidget.lua:252/287 的这两个回调，取物时会做 ItemTile 新建 + 飞入动画
+    -- + RefreshButton；我们的 VAULT 格子已全部隐藏（HideContents），这些回调纯属空转，
+    -- 却在客机取物那一帧实打实跑 160 槽容器的一套重建。拦掉后取物只剩我们一条增量路径。
+    -- ⚠️ 事件回调注册的是 function(inst,data) self:OnItemGet(data) end（官方 :122-126），
+    --    闭包调的是 self:OnItemGet → 替换方法即可生效，不用动事件注册。
+    -- ⚠️ 判据用 container.prefab（和 Refresh hook 一致）；整理走服务端 DoWidgetButtonAction，
+    --    不依赖这两个客户端回调，拦掉不影响整理/存档/6色增强。
+    local old_OnItemGet = self.OnItemGet
+    local old_OnItemLose = self.OnItemLose
+    self.OnItemGet = function(w, data, ...)
+      if w.container ~= nil and VAULT_THEMES[w.container.prefab] ~= nil then
+        return
+      end
+      return old_OnItemGet(w, data, ...)
+    end
+    self.OnItemLose = function(w, data, ...)
+      if w.container ~= nil and VAULT_THEMES[w.container.prefab] ~= nil then
+        return
+      end
+      return old_OnItemLose(w, data, ...)
+    end
+
     local old_Close = self.Close
     self.Close = function(self, ...)
       -- ⭐ 4.8.4：红/绿官方格子的拖动/复位输入随关闭一起拆掉，防重复注册
