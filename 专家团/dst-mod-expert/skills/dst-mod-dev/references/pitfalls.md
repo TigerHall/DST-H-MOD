@@ -2893,3 +2893,104 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
   **不要**复用主伤害循环的 exclude 表当 CANT（它通常遗漏 structure/平台）。
 - 用户口径若从「啥都拆」改成「像熊皮一样」，先确认这是行为变更（建筑/平台从此安全），
   同步改 modinfo 配置说明与版本，别只改代码。
+
+
+## 展示克隆体只 brain:Stop() 会被唤醒重启并崩服（2026-12-13 无头实测）
+- 现象：`SpawnPrefab("oceanfish_small_8")` 后 `e.brain:Stop()` + 拆 `knownlocations`，
+  无头专服 READY 后立刻 `scripts/brains/oceanfishbrain.lua:188 attempt to index field
+  'knownlocations' (nil)`，RESULT: FAIL；堆栈 `mainfunctions.lua:739 →
+  entityscript.lua:1168 _EnableBrain_Internal → brain.lua:210`。
+- 根因：`Brain:Stop()` 只标记停止；实体唤醒时官方 `_EnableBrain_Internal()` 会再起 brain。
+- 正解：展示体直接 `inst:SetBrain(nil)`，从根上没有 brainfn/brain；须在拆组件前调用。
+- 验证：改后同样断言 16/16 PASS。
+
+
+## modmain 直接 MakePlacer 报 nil（2026-12-13 无头实测）
+- `MakePlacer` 在 `prefabutil.lua:1`，modmain 阶段全局还没有它；`setmetatable(env,{__index=GLOBAL})`
+  也救不了。无头日志：`attempt to call global 'MakePlacer' (a nil value)`，MOD ERROR 加载失败。
+- 正解：调用前 `GLOBAL.require("prefabutil")`。
+- 同一轮确认：`AddRecipe2` 可以直接给官方成品 prefab 加配方，绕开官方 TECH.LOST 工地版；
+  测试用 `AllRecipes["hermithotspring"] ~= nil` 断言即可。
+
+
+## 复用 fish_box UI 时 itemtestfn 签名写错崩服（2026-12-13 无头实测）
+- 现象：把 `function(item) return item:IsValid() end` 直接当 itemtestfn，
+  `GiveItem` 时报 `attempt to call method 'IsValid' (a nil value)`。
+- 根因：官方签名是 `(container, item, slot)`，第一个参数是 container 组件。
+- 正解：包一层 `function(container, item, slot) return CanStore(item) end`；
+  且 WidgetSetup 后 itemtestfn 是 readonly，必须先浅拷贝官方 params 再传给
+  `WidgetSetup("fish_box", data)`。
+
+
+## 大展示池加物理会关容器 / 库存鱼版做实体展示（2026-12-13 无头实测）
+- `MakeObstaclePhysics(inst, 5.5)` 把玩家挡在交互距离外，容器打开立刻关闭；
+  展示池不需要玩家碰撞，直接不挂 Physics，改用配方 testfn 做占地排他检查。
+- 活海鱼展示会有剪影 + brain 坑；改用库存 `oceanfish_*_inv` 本体播 `idle_loop`/
+  `flop_loop` 即可获得彩色实体鱼和扑腾，不需要活体 prefab。
+- 无头断言等待 0.6s 太早，展示实体 `IsValid()` 偶发 false；改 1.2s 稳定。
+
+
+## 库存鱼实体展示会出影子剪影 / 地面池 placer 少传 onground（2026-12-13 无头实测）
+- `oceanfish_*_inv` 直接生成展示会看到深色鱼形影子和落地铁扑腾，不是理想水中效果；
+  正解是自建 `scale_o_matic` + `fish_idle` + `AddOverrideBuild(鱼build)` FX，并关 DynamicShadow。
+- `MakePlacer` 第 5 参 onground 必须 true、第 9 参 fixedcameraoffset=90（勋章 pond_l_mud 同款），
+  否则地面池放置动画不对、放置失败。
+
+
+## AddOverrideBuild 记重器会带出底座 / modmain 加载时 TheWorld 为 nil（2026-12-13）
+- 用 scale_o_matic+AddOverrideBuild(鱼build) 做自由实体会把记重器/玻璃鱼缸底座一起画出来；
+  自由展示应回退活体鱼 prefab，只强制去剪影层。
+- AddPrefabPostInitAny 里判客户端不能在 modmain 顶层读 `GLOBAL.TheWorld`（加载时 nil），
+  要在回调运行时判：`if GLOBAL.TheWorld == nil or GLOBAL.TheWorld.ismastersim then return end`。
+
+
+## 活鱼去剪影漏 SetTwoFaced 会直接不可见（2026-12-13）
+- 只 `SetLayer(LAYER_WORLD)+SetSortOrder(0)` 不改朝向，六面鱼完全看不见；
+  必须照官方 SetBreaching(true) 同时 `Transform:SetTwoFaced()`。
+- 客户端持续压制也要带 TwoFaced，否则 breach 结束后又消失。
+
+
+## 自定义 tag 客户端不同步导致展示逻辑失效（2026-12-13）
+- SetPristine 后 AddTag 的 `hh_display` 在客户端代理上不存在，客户端压制被跳过，
+  只有 SG 自己切层时鱼才短暂可见。用 SetPristine 前就加的 tag（如 prefab 里的 `hh_pond`）
+  按距离识别实体。另：SpawnPrefab 后必须显式 SetPosition 到池子附近。
+
+
+## 建筑用 SetPrefabNameOverride 改不了名（2026-12-13）
+- `SetPrefabNameOverride("grotto_pool_big")` 只会显示官方名"玻璃绿洲"；
+  自定义建筑改名要写 `STRINGS.NAMES.HH_POND` 并删掉 nameoverride。
+- 放置判定别只查 structure/wall，照勋章 pond_l_mud 用 IsLandTile + 排除标签 + _dd_rad.placer 圆距排他。
+
+
+## 自建建筑完全放不下 / 定期 dobreach 让鱼跑远（2026-12-13）
+- 放置排他别把普通物体也算进去，只挡 structure 与同类建筑；加 always_allow_buffered_placer。
+- `dobreach` 官方是 nibbling 偶发，自加 3~5 秒定时会让鱼跳出池塘，删掉即可。
+
+
+## 展示鱼被 herdmember 带出池塘（2026-12-13）
+- herdmember 会让 brain 用 herd_offset 当游动目标且把距离固定 2，鱼跑出池子后
+  客户端近池层压制失效，又变回深色剪影。展示鱼删 herdmember + home/herd_offset 都设池心。
+- 服务端也要 0.2s 持续 ForceSolid，别只靠客户端。
+
+
+## placer 空地能放、实机放不下（2026-12-13）
+- min_spacing=0 仍有默认 IsDeployPointClear，草/小石头会挡；用
+  overridecandeployrecipeatpointfn 返回 true 跳过（前提是自己 testfn 已挡建筑）。
+- brain 会把展示鱼带出池子并恢复剪影；必须加 0.5s 硬 leash 拉回池心边界。
+
+
+## 自定义配方 testfn 客户端预览失效（2026-12-13）
+- 服务端 testfn 全通过、DoBuild 正常，但客户端预览出现又消失；直接去掉 testfn，
+  用 overridecandeployrecipeatpointfn 跳过默认判定最稳。
+
+
+## SetStateGraph(nil) 会报错 + 展示鱼直接清 SG（2026-12-13）
+- 清状态图用 `inst:ClearStateGraph()`，`SetStateGraph(nil)` 会 LoadStateGraph(nil) 崩。
+- 官方 SG/brain 反复切回剪影层，客户端压不住；展示实体直接清 SG/brain，层固定实体。
+- 建造配方别自作聪明加判定字段，最简配置反而能放。
+
+
+## 展示鱼官方 Wander 接入坑（2026-12-13）
+- brain/wander 模块返回 true，类在全局；SetBrain 要传函数不是实例；
+  海鱼 aquatic locomotor 在陆地不会 FindWalkableOffset，要改 pathcaps={}。
+- 服务端清 SG 不够，客户端本地 SG 也要清，否则剪影切不回来。

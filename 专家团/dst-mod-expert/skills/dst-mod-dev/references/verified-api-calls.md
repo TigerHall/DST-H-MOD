@@ -2804,3 +2804,188 @@ end
   - 对 ScrollingGrid 架构：①②我们已等价具备（只刷可见格 / cell_visible 短路）；③分片需在引擎
     `RefreshView` 内插游标，不复刻 677 行做不到，且取物已单格增量（只刷 1 格）→ 分片对取物无益，
     仅为首开/切筛选服务，收益边界有限，不要为此引入高风险复刻。
+
+
+## §113 展示实体停 Brain 必须用 SetBrain(nil)（无头实测 2026-12-13）
+- `Brain:Stop()`（`brain.lua:239`）只是 `inst:StopBrain(reason)`；实体后续唤醒时
+  `mainfunctions.lua:739` → `entityscript.lua:1168 _EnableBrain_Internal()` 会重新
+  `_Start_Internal()` brain，`stopped=true` 也拦不住。
+- 若同时拆掉 brain 依赖的组件（如活海鱼的 `knownlocations`），重启的 `oceanfishbrain`
+  在 `OnStart` 读 `inst.components.knownlocations:GetLocation` 直接刷 LUA ERROR。
+- 展示克隆体彻底停 AI 用 `inst:SetBrain(nil)`（`entityscript.lua:1129`，同时清 brainfn/brain），
+  不要只 `brain:Stop()`。无头实测：改前 RESULT: FAIL，改后 16 条断言全 PASS。
+- 配套：活海鱼展示还要 `entity:SetCanSleep(false)`（否则 `HandleEntitySleep` 无 home 直接 Remove）、
+  `LAYER_WORLD` + `SetSortOrder(0)` 去剪影、`FX/NOCLICK/INLIMBO` 防捕虫网/陷阱。
+
+
+## §114 modmain 里 MakePlacer 需要先 require prefabutil（无头实测 2026-12-13）
+- 现象：modmain 直接 `MakePlacer(...)` 报 `attempt to call global 'MakePlacer' (a nil value)`，
+  mod 加载失败；即使文件开头有 `setmetatable(env,{__index=GLOBAL})` 也一样。
+- 根因：`MakePlacer` 定义在 `prefabutil.lua:1`，modmain 执行时该脚本尚未进入全局环境。
+- 正解：调用前 `GLOBAL.require("prefabutil")`，再 `MakePlacer(name, bank, build, anim)`。
+- 配套：给官方成品 prefab 加可建配方时，若官方只有 `TECH.LOST/nounlock` 的工地版
+  （如 `hermithotspring_constr`），可以直接 `AddRecipe2("hermithotspring", ...)` 绕过工地，
+  用 mod icon 当 atlas/image，placer 指向自建 `hh_pond_placer`。
+
+
+## §115 复用官方容器 widget 并替换 itemtestfn（无头实测 2026-12-13）
+- 官方 `itemtestfn` 签名是 `(container, item, slot)`（`containers.lua:1309` 的 fish_box），
+  不是 `(item)`。把只收 item 的谓词直接赋给 `container.itemtestfn` 会在 GiveItem 时
+  `attempt to call method 'IsValid' (a nil value)`（container 组件没有 IsValid）。
+  正解包一层：`local function fn(container, item, slot) return CanStore(item) end`。
+- `Container:WidgetSetup` 会把 itemtestfn 设为 readonly（`components/container.lua:73-96`），
+  WidgetSetup 之后不能改。复用官方 UI 要做浅拷贝再传 data：
+  `local d={}; for k,v in pairs(containers.params.fish_box) do d[k]=v end; d.itemtestfn=fn;
+   inst.components.container:WidgetSetup("fish_box", d)`。
+- `grotto_pool_big` 的池底可单独复用：`Asset("ANIM","anim/moonglasspool_tile.zip")`
+  + `SetBank/SetBuild("moonglasspool_tile")` + `PlayAnimation("idle",true)` +
+  `SetOrientation(ANIM_ORIENTATION.OnGround)` + `LAYER_BACKGROUND` + sort 3，
+  不带 `grotto_moonglass_*` 子物体就不会有玻璃碎片；永远是满水状态。
+  `TUNING.GROTTO_POOL_BIG_RADIUS = 5.5`（tuning.lua:5700）。
+
+
+## §116 展示池交互 / 实体鱼 / 返鲜（hh_pond 无头实测 2026-12-13）
+- **展示鱼用库存版 prefab**：`oceanfish_*_inv` 与活体共用同一 bank，动画里有
+  `idle_loop`（游动）和 `flop_loop`（扑腾）。直接 `SpawnPrefab(item.prefab)` 后
+  `AnimState:PlayAnimation("idle_loop", true)` + 周期切 `flop_loop→idle_loop`，
+  就是彩色实体鱼，彻底绕开活体的水下剪影层 / brain / knownlocations 坑（§105/§113）。
+- **大池子不要物理碰撞**：`MakeObstaclePhysics(inst, 5.5)` 或 `MakePondPhysics` 大半径
+  会把玩家挡在容器交互距离外，表现为"打开马上关"。展示池不挂 Physics；
+  建筑不叠放交给配方 `testfn`：
+  `TheSim:FindEntities(x,0,z,4.5,nil,{"FX","NOCLICK","INLIMBO","player"})`
+  里有 `structure`/`wall` 就返回 false，同时检查 `Map:IsAboveGroundAtPoint`。
+- **返鲜**：`preserver:SetPerishRateMultiplier(-2)`（与景熹大餐桌 refresh 档一致），
+  不是 0（只停腐烂）；无头断言 `GetPerishRateMultiplier() == -2`。
+- 配方图标别用 modicon 大图：用 5KB 的 64×64 inventory tex/xml（勋章 pond_l_mud 同款规格），
+  `atlas="images/inventoryimages/hh_pond.xml", image="hh_pond.tex"`；
+  实体显示名用 `inst:SetPrefabNameOverride("grotto_pool_big")`，否则 MISSING NAME。
+- 无头 TEST 等待至少 1.2s：0.6s 时展示实体可能尚未完全激活，`IsValid()` 偶发 false。
+
+
+## §117 实体鱼 FX 与地面池 placer（hh_pond 无头实测 2026-12-13）
+- 库存 `oceanfish_*_inv` 在展示池里会出现深色影子/像剪影的鱼，且 `flop_loop` 是落地铁扑腾，
+  不适合水中展示。改用**自建 FX**：bank/build `scale_o_matic`、动画 `fish_idle`、
+  `AddOverrideBuild(item.AnimState:GetBuild())` —— 与官方 trophyscale_fish 同源，
+  直接显示彩色实体鱼；再 `DynamicShadow:Enable(false)` 去掉深色影子。
+- 跃出水面：scale_o_matic 没有 breach，但 `fish_hit` 是短促扑腾；每 3~5 秒
+  `PlayAnimation("fish_hit",false)+PushAnimation("fish_idle",true)`，并做 0.35 秒
+  Y=0.7 的小跃迁，比落地铁扑腾自然。移动插值需保留当前 y，别把跃迁压回 0。
+- 地面池 placer 照抄勋章 pond_l_mud：`MakePlacer(name, bank, build, anim, true, nil, nil, nil, 90)`，
+  第 5 参 onground=true、第 9 参 fixedcameraoffset=90；缺 onground 会导致放置动画朝向错误/放不下。
+- 展示范围翻倍：`DISPLAY_RANGE` 2.2→4.4，目标点仍偏中心（0.15~0.6 倍半径）。
+
+
+## §118 展示活体鱼：只去剪影，保留原生逻辑（无头实测 2026-12-13）
+- `AddOverrideBuild(鱼build)` 不能直接套在 `scale_o_matic` 上做自由实体：base build 会把
+  记重器/玻璃鱼缸底座一起画出来（截图实证）。要自由展示鱼，回退到活体 `oceanfish_*`
+  prefab，保留官方 SG/brain 的游动与 `dobreach` 跃出逻辑。
+- 活体鱼展示只拆交互组件（combat/health/workable/harvestable/catchable/sleeper/timer/
+  firedetector/wateryprotection），**必须保留** `knownlocations`/`herdmember`/
+  `oceanfishable`/`eater`，否则官方 brain 报 knownlocations nil（§113）。
+  把 `fish_def.herdless_wander_dist`/`wander_seek_dist` 改小并用
+  `knownlocations:RememberLocation("home", pool_center, true)` 限制活动范围。
+- 剪影压制要**两端都做**：服务端 SetLayer 可能被 `breach` 的 onexit 切回；
+  用 `AddPrefabPostInitAny` 在客户端对带 `hh_display` tag 的鱼每 0.2s 强制
+  `SetSortOrder(0)+SetLayer(LAYER_WORLD)`。⚠️ modmain 加载时 `GLOBAL.TheWorld` 还是 nil，
+  判端要放在回调里 `if GLOBAL.TheWorld == nil or GLOBAL.TheWorld.ismastersim then return end`。
+- 所有展示实体统一 `Transform:SetScale(0.65,0.65,0.65)`；测试用 `Transform:GetScale()` 断言。
+
+
+## §119 活鱼去剪影必须同时切 TwoFaced（2026-12-13 无头实证）
+- 官方 `SGoceanfish.lua:50-66` 的 `SetBreaching(true)` 是四件事一起做：
+  `Transform:SetTwoFaced()` + `SetSortOrder(0)` + `SetLayer(LAYER_WORLD)` + `Light:Enable(true)`。
+- 只改 Layer/SortOrder 而漏掉 `SetTwoFaced()`，六面活鱼在 LAYER_WORLD 上会**完全不可见**
+  （用户实测："没有剪影但鱼也看不见了"）；剪影→实体贴图的关键就是同时切朝向。
+- 服务端初始化和客户端 0.2s 持续压制都要带 `SetTwoFaced()`，否则 `breach` onexit 切回
+  SixFaced 后又会消失。
+
+
+## §120 SetPristine 后加的自定义 tag 不同步客户端（2026-12-13 无头实证）
+- 服务端在 `MakeDisplay` 里 `e:AddTag("hh_display")`，客户端代理上 `HasTag("hh_display")` 是 false：
+  SetPristine 之后再 AddTag 的自定义 tag 不会同步到客户端（与 §2 一致）。
+  结果客户端的剪影压制逻辑整段被跳过，平时看不见鱼，只有官方 SG 触发 breach 时才可见。
+- 正解：用 prefab fn 里 **SetPristine 之前**就加好的 tag（本例 `hh_pond`）做客户端识别：
+  `FindEntities(x,0,z,6,{"hh_pond"})` 命中才压制，避开自定义 tag 同步问题。
+- 生成展示实体必须显式 `Transform:SetPosition(pool_center + 小偏移)`；`SpawnPrefab` 不会自动
+  放到容器附近，漏掉会表现为"放进去位置很遥远"。
+
+
+## §121 建筑改名与勋章同款放置判定（2026-12-13 无头实证）
+- 自定义建筑别用 `SetPrefabNameOverride("官方prefab")`，那会显示官方名（玻璃绿洲）；
+  直接在 modmain 写 `STRINGS.NAMES.<大写PREFAB> = "鱼塘"` 和 `STRINGS.RECIPE_DESC...`，
+  同时删掉 prefab 里的 nameoverride，才是"改名"。
+- 勋章 pond_l_mud 的放置判定要点（`recipes_legion.lua:44-141`）：
+  `TileGroupManager:IsLandTile(map:GetTileAtPoint(x,0,z))` 且排除 `MONKEY_DOCK`；
+  再 `FindEntities(x,0,z,rad+7.5,nil,{"NOBLOCK","NOCLICK","player","FX","INLIMBO","DECOR",
+  "walkableplatform","walkableperipheral","isdead"})`，逐个用
+  `v._dd_rad.placer or v:GetPhysicsRadius(0)` 算圆距排他。
+  在自建池 prefab 里设 `inst._dd_rad = { placer = 4.6 }` 即可被这套逻辑识别。
+
+
+## §122 建造入口放不下与跃出频率（2026-12-13 无头实证）
+- 完全照抄勋章 pond_l_mud 的全实体圆距排他会让普通草/树/石头都挡住，表现为"完全放不下"；
+  展示池可放宽为只挡 `structure` + `hh_pond`：
+  `FindEntities(x,0,z,5.5,{"structure","hh_pond"},{"FX","NOCLICK","INLIMBO","player"})`。
+- 配方加 `always_allow_buffered_placer = true`，避免未学会配方时连缓冲摆放都不能做。
+- 官方 `dobreach` 只在 brain 的 nibbling 成功动作里偶发（`oceanfishbrain.lua:127`），
+  不是定时事件；自己加 3~5 秒 `PushEvent("dobreach")` 会让鱼越跳越远、长期停在水上层。
+  要默认行为就把这个定时 task 删掉。
+
+
+## §123 展示鱼跑出池塘 = 剪影残留（2026-12-13 无头实证）
+- 截图里满地深色鱼形是活体鱼跑出池塘后，客户端"近池压制"（按 hh_pond tag 6 半径）
+  不再命中，于是恢复 LAYER_WIP_BELOW_OCEAN 的剪影渲染。剪影不是独立贴图，
+  是同一 sprite 在水下层叠加水色后的效果；变实体就是 `TwoFaced + LAYER_WORLD + SortOrder0`，
+  不需要换资源。
+- 活动范围偏大的根因：`herdmember` 让 `oceanfishbrain.getWanderDist` 固定返回 2，
+  且 `WanderTarget` 优先用 `herd_offset`，鱼会被群体目标带远。展示鱼要删 `herdmember`，
+  并把 `knownlocations` 的 `home` 与 `herd_offset` 都设为池心，
+  `fish_def.herdless_wander_dist/wander_seek_dist` 设成 1.2 / 0.72。
+- 服务端也加 0.2s `ForceSolid`（TwoFaced+Layer+SortOrder+Light）压制 SG onexit 回切。
+- 无头断言：herdmember==nil、wander dist==1.2、落位距池心<=2。
+
+
+## §124 实机放不下与硬 leash（2026-12-13 无头实证）
+- `Map:CanDeployRecipeAtPoint` 即使 `min_spacing=0` 仍会跑 `IsDeployPointClear`，
+  草/小石头等普通物体也会挡住，基地里几乎放不下。自建池已有 `testfn` 挡建筑时，
+  配方加 `overridecandeployrecipeatpointfn = function() return true end` 跳过默认判定。
+- 只改 `fish_def` 游动距离仍拦不住官方 brain 追食物/herd 带偏；加硬 leash：
+  每 0.5s 检查实体到池心距离，超过 `DISPLAY_RANGE*1.2` 就拉回边界。
+  这样鱼始终在客户端"近池压制"范围内，不会重新变成水下剪影。
+- 诊断脚本可逐个陆地采样点调用 `AllRecipes[name].testfn(Vector3(...))`，
+  空地全通过说明 testfn 本身没问题，问题在默认 IsDeployPointClear。
+
+
+## §125 placer 预览出现又消失：移除自定义 testfn（2026-12-13 无头实证）
+- 无头逐点诊断：服务端 `testfn` 在 77/77 陆地采样点通过，`DoBuild` 也能生成实体，
+  但实机客户端预览仍出现又消失 → 问题在客户端对自定义 testfn 的判定/同步，不在服务端逻辑。
+- 对"空地必须能放"的展示建筑，最稳做法：配方**不注册 testfn**，只加
+  `overridecandeployrecipeatpointfn = function() return true end` 跳过默认 IsDeployPointClear，
+  由 Map 自身的陆地/可通行判定兜底。
+- 诊断脚本：`.workbuddy/tmp/hh_build_test.lua`（逐点 testfn + DoBuild 全链路）。
+
+
+## §126 展示鱼彻底固定实体层与极简建造配方（2026-12-13 无头实证）
+- 官方 SG/brain 会持续把鱼切回水下剪影层，客户端强制压不住；展示鱼直接
+  `ClearStateGraph()` + `SetBrain(nil)`，层/朝向固定在 TwoFaced + LAYER_WORLD + SortOrder0，
+  再也不敢剪影。⚠️ 不能用 `SetStateGraph(nil)`，会 `LoadStateGraph(nil)` 报错；用 `ClearStateGraph()`。
+- 移动改统一平滑目标插值：目标点始终在池内 `0.25~0.9 * DISPLAY_RANGE`，
+  步长 `min(dist, 0.04 + dist*0.14)`，近了减速远处加速，不会"撞边弹回"；范围改 2.0。
+- 跃出用动画 `breach_pre → breach → idle_loop`，10~18 秒一次，不依赖 SG。
+- 建造配方恢复最简：`atlas/image/placer/numtogive` 四字段，不加 testfn、
+  min_spacing、always_allow、override 等任何额外字段——用户实机证明最初这种配置能放。
+
+
+## §127 复用官方 Wander 做展示鱼游动（2026-12-13 无头实证）
+- `require("brain")`/`require("behaviours/wander")` 都返回 `true`，`Brain`/`Wander` 是全局类，
+  要用 `GLOBAL.Brain`/`GLOBAL.Wander`（先 require 保证加载）。
+- `EntityScript:SetBrain` 收的是 **brainfn 函数**，不是实例：
+  `inst:SetBrain(function() return MyBrain(inst, home) end)`。
+- 官方 `Wander` 依赖 `locomotor` 寻路；海鱼默认 aquatic 只会 FindSwimmableOffset，
+  陆地上要 `locomotor.pathcaps = {}` + 降 walkspeed/runspeed，才能用 FindWalkableOffset 绕池心游。
+- 自建小脑只放一个 `Wander(inst, home, max_dist, times, nil,nil,nil,
+  {wander_dist=max_dist*0.6, ignore_walls=true})`，避开官方 OceanFishBrain 的追食物/herd。
+- 服务端清 SG 不够：**客户端本地也会建 SG**，必须在 client postinit 里也 `ClearStateGraph()`，
+  否则官方水下层设置持续覆盖实体层，鱼一直是剪影。
+- 放置回到最初能用的 placer：`MakePlacer("hh_pond_placer","hermithotspring","hermithotspring","placer",true,nil,nil,nil,90)`，
+  只换产物 prefab，不改 placer 素材。

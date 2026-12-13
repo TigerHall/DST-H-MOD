@@ -50,7 +50,8 @@
 | `茶几优化/` | 1.6 | 茶几防 BOSS 破坏、鸟笼永久、舔盐块无限耐久 | `modmain.lua` |
 | `离线物品回收/` | 1.0 | 玩家离线托管物品，超期生成归还箱 | `scripts/prefabs/hh_offlinevault.lua`、`hh_returnchest.lua` |
 | `制图桌回收/` | 2.1 | 擦除纸张解锁重制配方、随机蓝图 | `scripts/components/hmod_carto_erased.lua` |
-| `实验代码/` | 0.9.1 | 测试用 mod，`modinfo.lua` 内置 PUA 图标速查表 | `modinfo.lua`；`scripts/prefabs/hsee.lua` |
+| `让我看看/` | 0.9.2 | HSee 便携查看器：右键目标查看并交换其装备/物品（图标为 cutless 猴子短刀实体；mods 目录联接名 hsee） | `scripts/prefabs/hsee.lua`；`modmain.lua`（containers.params.hsee） |
+| `实验代码/` | 0.9.1 | 测试用 mod，`modinfo.lua` 内置 PUA 图标速查表（HSee 的原始实验记录，保留） | `modinfo.lua`；`scripts/prefabs/hsee.lua` |
 
 ## 写新 mod：结构与参考
 
