@@ -47,7 +47,7 @@ end
 
 --  基础信息
 name = en_zh("HSee", "HSee 查看器")
-version = "1.0"
+version = "1.1"
 
 -- 动态版本号展示
 local ver_line = "V" .. version .. "\n"
