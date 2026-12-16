@@ -98,6 +98,10 @@ on-disk `modinfo.lua` before interpreting any diagnostic output.
      columns = KEY / English / Chinese). `grep -i "中文名" references/dst-item-names.md` to find
      the prefab key, or grep the KEY to get the Chinese name. E.g. 眼面具 → `EYEMASKHAT` →
      its eat sound lives in `hats.lua` (`terraria1/eyemask/eat`).
+   - ⭐ **Need official item icons for docs/wiki? Extract from the game atlas**:
+     `references/official-item-icons.md` + `scripts/extract_official_icons.py`.
+     `--scan <mod dirs>` extracts every official prefab referenced in code (PNG+WebP+name index),
+     offline from `inventoryimages*.tex`. Never hotlink wiki.gg/huiji for bulk images.
 2. Find a matching code template in `references/code-templates.md`
 3. Look up relevant components/prefabs in `references/api-quick-reference.md`
    ⭐ For verified DST API call syntax, check `references/verified-api-calls.md`
@@ -220,6 +224,13 @@ see pitfalls #63/#64/#65.
 千万别加 --swizzle）、TextureViewer 验证法、动画 zip 结构、build.bin 顶点 UV 提取
 （起点 0x7DB、U*1024/V*512、帧排布打乱）、KTEX 位域、Python 生成序列帧 vs HTML/CSS 的分工结论
 （CSS 想效果、Python 落地像素）、完整 8 步工作流与踩坑速查。做动画前先读这份。
+
+### references/official-item-icons.md
+
+⭐ 从游戏自带 `inventoryimages*.tex` 图集按 prefab 抽官方物品图标（PNG+WebP），给 mod 文档/Wiki 配图。
+配套 `scripts/extract_official_icons.py`：`--list` 指定 prefab / `--scan <mod目录>` 扫描代码里涉及的官方 prefab / `--all` 全抽。
+涵盖 KTEX/DXT5 解码、UV 裁切、四个必守坑（垂直翻转、V 取反、mip 数据起点、基础图集在 zip 外）、
+中英文名取自 `dst-item-names.md` 第 1 节。做图文文档/ Wiki 配图前先读。
 
 ### references/dst-icon-glyphs.md
 
