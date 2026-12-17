@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>H-MOD Wiki · 饥荒模组百科</title>
+<!-- favicon：纯 emoji（参考 emoji-favicon-test.html 的 y=74 / font-size=100），🎮 饥荒模组 -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext x='50' y='74' text-anchor='middle' font-size='100'%3E%F0%9F%8E%AE%3C/text%3E%3C/svg%3E" />
+<style>
+:root{
+--bg:#fff;--surface:#fff;--surface-2:#f4f4f5;--text:#18181b;--text-2:#71717a;--text-3:#a1a1aa;--border:#e4e4e7;
+--primary:#3f8a5e;--soft:#eaf5ee;--accent:#9c9;--shadow:0 4px 16px rgba(0,0,0,.06);--hi:#fde68a;--hi-cur:#f59e0b;
+--pat:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Ccircle cx='2' cy='2' r='1' fill='%23888' opacity='.16'/%3E%3C/svg%3E");
+--chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 3l5 5-5 5' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+--fade:linear-gradient(to bottom,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%)
+}
+[data-theme=dark]{--bg:#000;--surface:#111;--surface-2:#1c1c1f;--text:#fafafa;--text-2:#a1a1aa;--text-3:#71717a;--border:#27272a;--primary:#7fc9a0;--soft:#16281d;--shadow:0 4px 16px rgba(0,0,0,.4);--hi:#78350f;--hi-cur:#b45309}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:var(--text-3) transparent}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:var(--text-3);border-radius:9px}::-webkit-scrollbar-track{background:transparent}
+html,body{height:100%}
+body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;background:var(--bg) var(--pat);color:var(--text);line-height:1.7}
+a{color:inherit;text-decoration:none}
+/* 布局：左=logo 常驻+目录滚动 / 中=搜索条常驻+正文滚动 / 右=轻量列表 */
+.app{display:grid;grid-template-columns:230px minmax(0,1fr) 210px;height:100vh;overflow:hidden}
+.sidebar,.tocbar{min-height:0;padding:0 14px 18px}
+.sidebar{display:flex;flex-direction:column}
+.tocbar{display:flex;overflow-y:auto}
+.content{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.content-inner{flex:1;min-height:0;overflow-y:auto;padding:0 max(40px,calc((100% - 860px)/2)) 60px}
+/* 隐藏滚动条 + 上下渐隐，提示可滚动 */
+.scroll-hide{scrollbar-width:none}.scroll-hide::-webkit-scrollbar{display:none}
+/* 渐隐只在可滚方向：scroll-top 时无顶部渐隐，scroll-bottom 时无底部渐隐 */
+.fade-y{-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 100%);mask-image:linear-gradient(to bottom,#000 0,#000 100%)}
+.fade-y.fade-top{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 100%)}
+.fade-y.fade-bottom{-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 26px),transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 26px),transparent 100%)}
+.fade-y.fade-top.fade-bottom{-webkit-mask-image:var(--fade);mask-image:var(--fade)}
+/* 侧栏：logo 在顶、原生折叠、无面板底色 */
+.logo{flex:none;display:flex;align-items:center;gap:9px;font-weight:800;font-size:19px;cursor:pointer;padding:14px 8px 14px}
+.logo .mark{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--primary);color:#fff;font-size:17px}
+.logo b{color:var(--primary)}
+#sidebarNav{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;padding:34px 0 20px;user-select:none}
+.nav-group{width:100%;max-width:190px;margin-bottom:4px}
+.nav-group summary{font-size:20px;color:var(--text-2);font-weight:600;padding:6px 10px;display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+.nav-group summary::before{content:'';width:15px;height:15px;flex:none;background:var(--text-3);-webkit-mask:var(--chev) center/contain no-repeat;mask:var(--chev) center/contain no-repeat;transition:transform .15s}
+.nav-group[open] summary::before{transform:rotate(90deg)}
+.nav-item{display:flex;align-items:center;gap:9px;padding:6px 10px 6px 34px;border-radius:9px;cursor:pointer;font-size:16px;color:var(--text-2);margin-bottom:1px}
+.ne{font-size:16px}.nav-item:hover{background:var(--surface-2);color:var(--text)}
+.nav-item.active{background:var(--soft);color:var(--primary);font-weight:600}
+/* 查找条：搜索框 + 右侧两个按钮同一行 */
+.findbar{flex:none;z-index:40;display:flex;align-items:center;justify-content:center;gap:9px;padding:14px 20px 10px;background:var(--bg) var(--pat)}
+.find{display:flex;align-items:center;gap:10px;flex:0 1 420px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);height:46px;padding:0 14px;position:relative}
+.find:focus-within{border-color:var(--primary)}
+.find>svg{flex:none;color:var(--text-3)}
+.find input{flex:1;min-width:0;border:0;background:none;outline:none;color:var(--text);font-size:14px}
+.clr{border:0;background:none;color:var(--text-3);cursor:pointer;font-size:20px;line-height:1;display:none;padding:0 2px}
+.clr.show{display:block}.clr:hover{color:var(--text)}
+.find-nav{display:flex;align-items:center;gap:2px;flex:none;font-size:12px;color:var(--text-3)}
+.find-nav b{min-width:30px;text-align:right;color:var(--text-2);font-weight:600}
+.find-nav button{width:22px;height:22px;border:0;border-radius:6px;background:none;color:var(--text-2);cursor:pointer;display:grid;place-items:center;font-size:14px}
+.find-nav button:hover{background:var(--surface-2);color:var(--primary)}
+/* 工具按钮排在搜索框旁 */
+.top-actions{display:flex;gap:8px;flex:none}
+.icon-btn{width:42px;height:42px;border-radius:11px;border:1px solid var(--border);background:var(--surface);color:var(--text-2);cursor:pointer;display:grid;place-items:center}
+.icon-btn:hover{color:var(--primary);border-color:var(--primary)}
+.suggest{position:absolute;top:52px;left:0;right:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;display:none}
+.suggest.show{display:block}
+.suggest-item{display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer}
+.suggest-item:hover,.suggest-item.active{background:var(--soft)}
+.si-emoji{font-size:20px}.si-t{font-weight:600;font-size:14px}.si-c{font-size:12px;color:var(--text-3)}
+.suggest-empty{padding:16px;text-align:center;color:var(--text-3);font-size:13px}
+mark.hl{background:var(--hi);color:inherit;border-radius:3px;padding:0 1px}
+mark.hl.cur{background:var(--hi-cur);color:#fff}
+/* 首页 */
+.hero{padding:22px 0 10px;text-align:center}.hero h1{font-size:32px;font-weight:800}
+.hero h1 span{background:linear-gradient(90deg,var(--primary),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+.tagbar{display:flex;gap:8px;overflow-x:auto;padding:14px 0 10px;margin-bottom:20px;scrollbar-width:none;user-select:none;cursor:grab}
+.tagbar.dragging{cursor:grabbing}.tagbar::-webkit-scrollbar{display:none}.tagbar .tagchip{flex:none}
+.tagchip{font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface);border:1px solid var(--border);border-radius:99px;padding:5px 13px;cursor:pointer}
+.tagchip:hover{color:var(--primary);border-color:var(--primary)}
+.tagchip.active{color:#fff;background:var(--primary);border-color:var(--primary)}
+.section-h{margin:20px 0 14px}.section-h h2{font-size:17px;font-weight:700}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.card{border-radius:14px;overflow:hidden;cursor:pointer;box-shadow:var(--shadow)}
+.thumb,.rt{position:relative;display:grid;place-items:center;overflow:hidden;color:#fff}
+.thumb{height:186px;font-size:56px}
+.thumb img,.cover img,.rt img,.wc-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:6px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.25))}.wc-cover img{padding:4px}.rt img{padding:5px}
+.desc{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:34px 14px 13px;font-size:12px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.82));opacity:0;transition:opacity .2s}
+.card:hover .desc{opacity:1}
+.body{padding:11px 14px 14px;background:var(--surface)}
+.card h3{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.article-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+/* 模组页：连续阅读流，上一篇结束接着下一篇 */
+.feed>article+article{border-top:1px solid var(--border);margin-top:40px;padding-top:40px}
+.feed .related{border-top:0;padding-top:0}
+.more{display:block;width:100%;margin:36px 0 10px;padding:14px;border:1px dashed var(--border);border-radius:12px;background:none;color:var(--text-2);font-size:13px;cursor:pointer}
+.more:hover{border-color:var(--primary);color:var(--primary)}
+.article-head.plain{padding:0 0 20px}
+.article-head h1{font-size:38px;font-weight:800}
+.en-inline{font-size:inherit;font-weight:inherit;color:var(--text-2);margin-left:12px}
+.mi{width:1em;height:1em;object-fit:contain;vertical-align:-0.12em;margin-right:8px;flex:none}
+.nav-item .mi,.rel-card .mi,.suggest-item .mi,.wc-cover .mi{width:20px;height:20px;margin-right:7px;vertical-align:middle}
+.card h3 .mi{width:18px;height:18px;margin-right:6px;vertical-align:-3px}
+.cover{position:relative;border-radius:16px;overflow:hidden;height:280px;margin-top:22px;display:grid;place-items:center;font-size:76px;color:#fff}
+.cap{position:absolute;left:0;right:0;bottom:0;padding:26px 20px 12px;font-size:12px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.65))}
+.infobox{float:right;width:auto;max-width:100%;margin:22px 0 18px 26px;border:1px solid var(--border);border-radius:14px;padding:8px 16px}
+.info-row{display:flex;align-items:baseline;gap:16px;padding:8px 0;font-size:13px;border-bottom:1px solid var(--border)}
+.info-row:last-child{border-bottom:0}
+.info-row .k{color:var(--text-3);white-space:nowrap}
+.info-row .v{font-weight:600;white-space:nowrap;margin-left:auto;text-align:right}
+.lede{font-size:16px;line-height:1.85;font-weight:500;margin-top:22px}
+.section{margin-top:30px}
+.section h2{font-size:22px;font-weight:700;padding-bottom:10px;border-bottom:2px solid var(--primary);display:inline-block;margin-bottom:14px}
+.section p{color:var(--text-2);font-size:15px;margin-bottom:14px}
+.wl{color:var(--primary);cursor:pointer;border-bottom:1px dashed var(--primary)}
+.wl:hover,.wl:focus-visible{background:var(--soft);border-bottom-style:solid;outline:2px solid var(--primary);outline-offset:2px;border-radius:2px}
+/* 关联模组悬浮概览 */
+.wl-card{position:fixed;z-index:100;width:300px;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);padding:14px;pointer-events:none;opacity:0;transform:translateY(6px);transition:opacity .15s,transform .15s}
+.wl-card.show{opacity:1;transform:none;pointer-events:auto;cursor:pointer;border-color:var(--primary)}
+.wl-card .wc-top{display:flex;gap:12px}.wl-card .wc-cover{width:64px;height:64px;flex:none;border-radius:10px;display:grid;place-items:center;font-size:30px;color:#fff;overflow:hidden;position:relative}
+.wl-card h4{font-size:15px;font-weight:700;margin-bottom:6px}
+.wl-card .wc-sum{font-size:12.5px;color:var(--text-2);line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.wl-card .wc-tags{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}.wl-card .wc-tags span{font-size:10px;color:var(--text-3);border:1px solid var(--border);border-radius:99px;padding:3px 9px}.wl-card .wc-tags span.cat{color:var(--primary);border-color:var(--primary);background:var(--soft);font-weight:600}
+.related{clear:both;margin-top:38px;padding-top:26px;border-top:1px solid var(--border)}
+.related h2{font-size:19px;font-weight:700;margin-bottom:16px}
+.rel-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.rel-card{border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer}
+.rel-card:hover{border-color:var(--primary)}
+.rt{height:80px;font-size:34px}.rb{padding:10px 12px;font-size:13px;font-weight:600}
+/* 右栏：轻量关联列表，无面板底色，整体垂直+水平居中 */
+#toc{width:100%;max-width:182px;margin:auto}
+.tocbar h5{font-size:11px;font-weight:700;color:var(--text-3);margin:6px 0 14px;text-align:center}
+.toc-list{border-left:2px solid var(--border);margin-left:4px}
+.toc-item{padding:7px 0 7px 14px;margin-left:-2px;border-left:2px solid transparent;font-size:13px;color:var(--text-2);cursor:pointer}
+.toc-item:hover,.toc-item.active{color:var(--primary);border-left-color:var(--primary)}
+.toc-item.active{font-weight:600}
+.rel-list{border-left:0;margin-left:0}.rel-list .toc-item{margin-left:0;border-left:0}.rel-list .toc-item.active{border-left:0;font-weight:400}
+/* 标签折叠：默认收起，标签再多也不占常驻空间 */
+.tag-fold{margin-top:14px}
+.tag-fold summary{font-size:11px;font-weight:700;color:var(--text-3);text-align:center;cursor:pointer;list-style:none;padding:6px 0}
+.tag-fold summary::before{content:'';display:inline-block;width:8px;height:8px;vertical-align:middle;margin-right:6px;background:var(--text-3);-webkit-mask:var(--chev) center/contain no-repeat;mask:var(--chev) center/contain no-repeat;transition:transform .15s}
+.tag-fold[open] summary::before{transform:rotate(90deg)}
+.tag-fold .toc-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-height:300px;overflow-y:auto;margin-top:8px;scrollbar-width:none;user-select:none;cursor:grab;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 100%);mask-image:linear-gradient(to bottom,#000 0,#000 100%)}
+.tag-fold .toc-tags::-webkit-scrollbar{display:none}
+.tag-fold .toc-tags.dragging{cursor:grabbing}
+.tag-fold .toc-tags.fade-top{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 22px,#000 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 22px,#000 100%)}
+.tag-fold .toc-tags.fade-bottom{-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 22px),transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 22px),transparent 100%)}
+.tag-fold .toc-tags.fade-top.fade-bottom{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 22px,#000 calc(100% - 22px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 22px,#000 calc(100% - 22px),transparent 100%)}
+.toc-tags .tagchip{padding:3px 9px;font-size:11px}
+@media(max-width:1100px){.tocbar{display:none}.app{grid-template-columns:230px 1fr}}
+/* 正文物品小图标：无下划线；尺寸跟随字号(em)，比文字略高且视觉垂直居中 */
+.iw{display:inline-flex;align-items:center;gap:2px;vertical-align:middle;position:relative;top:-0.14em;white-space:nowrap;border-radius:3px;outline:1px solid transparent;outline-offset:2px;transition:outline-color .12s;cursor:help}
+.iw:hover,.iw:focus-visible{outline-color:var(--primary)}
+.iw img{width:1.4em;height:1.4em;object-fit:contain;flex:none}
+.iw .it{color:inherit}
+/* 物品悬浮卡：大图 + 三行(中文/英文/prefab)，点击复制 prefab */
+.item-card{position:fixed;z-index:101;width:270px;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);padding:13px;pointer-events:none;opacity:0;transform:translateY(6px);transition:opacity .15s,transform .15s}
+.item-card.show{opacity:1;transform:none;pointer-events:auto;cursor:copy;user-select:none;-webkit-user-select:none}
+.item-card .ic-top{display:flex;gap:12px;align-items:center}
+.item-card .ic-img{width:76px;height:76px;flex:none;display:grid;place-items:center}
+.item-card .ic-img img{width:76px;height:76px;object-fit:contain}
+.item-card .ic-zh{font-size:15px;font-weight:700;margin-bottom:4px}
+.item-card .ic-en{font-size:12.5px;color:var(--text-2);margin-bottom:4px}
+.item-card .ic-pf{font-size:11.5px;color:var(--primary);font-family:ui-monospace,Consolas,monospace;word-break:break-all}
+.item-card .ic-pf.copied{color:#e63946;font-weight:700}
+@media(max-width:760px){.app{grid-template-columns:1fr}.sidebar{display:none}.content-inner{padding-inline:20px}.findbar{padding:12px 14px 8px;gap:7px}.find{flex:1 1 auto;padding:0 10px;gap:7px}.find-nav b{min-width:26px;font-size:11px}.find-nav button{width:20px;height:20px}.top-actions{gap:6px}.icon-btn{width:36px;height:36px;flex:none}.rel-grid{grid-template-columns:1fr}.hero h1,.article-head h1{font-size:30px}.infobox{float:none;width:auto;margin:18px 0}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="logo" data-home><span class="mark">✦</span><span class="txt">H<b>MOD</b></span></div>
+    <nav id="sidebarNav" class="scroll-hide fade-y"></nav>
+  </aside>
+  <main class="content">
+    <div class="findbar">
+      <div class="find">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+        <input id="searchInput" placeholder="搜索模组、正文内容…" autocomplete="off">
+        <div class="find-nav"><b id="findCount">0/0</b><button id="prevMatch" title="上一个匹配">↑</button><button id="nextMatch" title="下一个匹配">↓</button></div>
+        <button class="clr" id="clearBtn" title="清除搜索">×</button>
+        <div class="suggest" id="suggest"></div>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="randomBtn" title="随机模组"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+        <button class="icon-btn" id="themeBtn" title="切换主题"><svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      </div>
+    </div>
+    <div class="content-inner scroll-hide fade-y" id="content"></div>
+  </main>
+  <aside class="tocbar"><div id="toc"></div></aside>
+</div>
+<div class="wl-card" id="wlCard"></div>
+<div class="item-card" id="itemCard"></div>
+
+<script>
+const WIKIS = {
+  'hslot':{
+    img:'assests/img/modicon/hslot.webp',
+    title:'格子优化', en:'H-SLOT · Infinite Slots', cat:'格子与容器', emoji:'📦',
+    tags:['无限堆叠','月眼口袋','自动拾取','地图传送','大容器UI'],
+    grad:'linear-gradient(135deg,#6cb489,#3f8a5e,#22643f)',
+    cap:'你的背包想要一个更大的家——四色月眼化作 160 格滚动仓库。',
+    kw:'无限格子 背包 月眼 口袋仓库 堆叠 地图传送 排序 切斯特 哈奇 拾取 交易',
+    sum:'无限堆叠 + 六色月眼口袋仓库 + 大容器滚动 UI，附带地图传送与自动拾取。',
+    info:[['当前版本','6.1'],['作者','hehu'],['适用','联机版'],['核心','160 格仓库'],['月眼','六色'],['功能','均可开关']],
+    secs:[
+      {h:'概述',p:[
+        '格子优化围绕「储物」重构了整个背包体系：<a class="wl" data-wiki="hpack">背包优化</a>解决护甲与堆叠，本模组则解决「格子不够用」这件事。所有功能都能在配置项里单独开关。',
+        '核心是把切斯特、哈奇与六色月眼变成几乎无限的空间，再配一套可滚动的大容器 UI 与地图传送、自动拾取等便利功能。'
+      ]},
+      {h:'无限堆叠与保鲜',p:[
+        '堆叠没有上限：同一种物品再多也只占一格，配合自动拾取，落地物资会被整齐收拢。',
+        '切斯特与哈奇内的物品永不腐败，长期囤货不必担心过期。'
+      ]},
+      {h:'六色月眼口袋',p:[
+        '四色月眼可开启 160 格滚动仓库；红眼对应暗影空间，绿眼对应兔子窝。绿眼提供修复，红眼让装备做旧降级。',
+        '关闭宝石轮盘会收起全部口袋空间，再次打开自动恢复原状，切换干净利落。'
+      ]},
+      {h:'大容器与操作',p:[
+        '右键拖动、中键归位、H 键秒开：大仓库的操作节奏和原版背包一致，滚动条支持 160 格顺畅浏览。',
+        '整理排序只改你自己的界面，不会打乱其他玩家或共享容器里的顺序。'
+      ]},
+      {h:'地图与拾取',p:[
+        '猪王、格罗姆、虫洞支持地图跳转；眼骨与星空可兑换并自动捡漏掉落物。',
+        '右键月眼 / 眼骨 / 星空可自动拾取并把物品存进本体；整摞交易一次兑换全部，不必逐个点。'
+      ]},
+      {h:'兼容与注意',p:[
+        '本模组要求所有客户端安装（all_clients_require_mod = true），联机时请确保房客版本一致。'
+      ]}
+    ],
+    rel:['hpack','hsee','hreturn','htable']
+  },
+  'hcane':{
+    img:'assests/img/modicon/hcane.webp',
+    title:'行走手杖优化', en:'H-Cane Enhancement', cat:'装备工具', emoji:'🪄',
+    tags:['移速','吸血','六色宝石轮盘','自动采摘','位面伤害'],
+    grad:'linear-gradient(135deg,#8b7bd4,#5b4bb0,#2e266e)',
+    cap:'一把海象牙手杖，承包移速、战斗、采集与生存的全部强化。',
+    kw:'手杖 海象牙 移速 吸血 远程 群攻 宝石轮盘 自动采摘 耕地 位面伤害 作祟复活',
+    sum:'手杖全面强化：移速 / 吸血 / 远程群攻 / 六色宝石轮盘 / 自动采摘，所有能力都有饥饿代价。',
+    info:[['当前版本','6.10'],['作者','hehu'],['适用','联机版'],['核心','海象牙手杖'],['代价','消耗饥饿'],['功能','均可开关']],
+    secs:[
+      {h:'概述',p:[
+        '行走手杖优化把原本只是加速的海象牙手杖，变成集移动、战斗、采集、生存于一体的全能工具。',
+        '移速、伤害、位面伤害与「越战越强」的递增伤害构成基础战斗循环，所有能力都可以单独开关，并统一以饥饿作为代价。'
+      ]},
+      {h:'移动与战斗',p:[
+        '提供多档移速加成；攻击附带远程与范围伤害，掌掴可击飞目标，受击有闪烁反馈。',
+        '吸血把造成的伤害转化为生命、饥饿或理智，配合递增伤害形成越打越强的正反馈。'
+      ]},
+      {h:'六色宝石轮盘',p:[
+        '六色宝石各自对应一种能力：<b>点燃</b>用红宝石，<b>闪烁</b>用橙宝石，<b>照明</b>用黄宝石，<b>拆解</b>用绿宝石，<b>冰冻</b>用蓝宝石，<b>传送</b>用紫宝石。用轮盘随时切换当前生效的一色。',
+        '解锁材料不止宝石本身——同色的月眼、护符、法杖都能解锁对应颜色：红色月眼 / 红色护符 / 火杖，橙色月眼 / 橙色护符 / 橙杖，黄色月眼 / 黄色护符 / 黄杖，绿色月眼 / 绿色护符 / 绿杖，蓝色月眼 / 蓝色护符 / 冰杖，紫色月眼 / 紫色护符 / 传送魔杖。持有彩虹宝石或虹彩法杖则一次解锁全部六色。'
+      ]},
+      {h:'15 格扫描 · 进阶物品',p:[
+        '手杖会扫描背包 15 格与装备栏里的实物，按持有的物品自动触发对应能力，不需要额外操作：',
+        '持有彩虹宝石时，第 14 格的可堆叠物品有 16% 概率复制 1 个；持有启迪碎片或启迪之冠时临时解锁全科技；持有天体珠宝时隐身；持有独眼巨鹿眼球时触发单挑。',
+        '其他触发物还包括龙鳞、鹅毛与羽毛扇、熊皮、骷髅帽 / 香炉 / 骷髅甲、睡眠炸弹与蘑菇皮等——把对应物品带在身上即可生效，移出背包即恢复。'
+      ]},
+      {h:'采集与自动化',p:[
+        '斧、镐、铲、锤、捕网、挖矿等工具能力可右键切换，自动采摘与自动耕地让种田与收菜不再重复劳动。',
+        '与<a class="wl" data-wiki="htree">水中木优化</a>、<a class="wl" data-wiki="hpack">背包优化</a>搭配，可形成完整的自动农场流水线。'
+      ]},
+      {h:'生存强化',p:[
+        '作祟复活、防 BOSS 拍落、防偷窃、防雷防雨与恒温等效果，大幅降低意外死亡的风险。',
+        '海象牙与手杖可免费合成，并附带额外掉落。'
+      ]},
+      {h:'代价与开关',p:[
+        '所有能力都有饥饿代价——强力的同时需要持续补给，保持了生存压力。每个功能都能在配置里单独关闭。'
+      ]}
+    ],
+    rel:['hpack','hslot','htree']
+  },
+  'hpack':{
+    img:'assests/img/modicon/hpack.webp',
+    title:'背包优化', en:'H-Enhanced Backpack', cat:'装备工具', emoji:'🎒',
+    tags:['护甲','位面防御','反伤','保暖回SAN','自动拾取','无限堆叠'],
+    grad:'linear-gradient(135deg,#c99a5b,#a2703a,#5e411f)',
+    cap:'背包和护甲共用一个格子，那就让背包同时拥有护甲的全部能力。',
+    kw:'背包 护甲 位面防御 反伤 保暖 回SAN 防雨 自动拾取 无限堆叠 坎普斯背包 种子袋',
+    sum:'让背包兼具护甲、反伤、保暖回 SAN、防雨与自动拾取，站内物品无限堆叠。',
+    info:[['当前版本','1.9'],['作者','hehu'],['适用','联机版'],['覆盖','7 种背包'],['核心','背包兼护甲']],
+    secs:[
+      {h:'概述',p:[
+        '既然背包和护甲都在同一个装备格子，本模组就让 backpack 同时具备护甲的全部效果：物理防御、位面防御，甚至反伤。',
+        '所有功能均可在配置项开启或关闭。'
+      ]},
+      {h:'护甲与位面防御',p:[
+        '背包提供物理与位面双重防御，被攻击时还能反击，兼顾生存与输出。',
+        '野外探索时不必再为「带背包还是带护甲」做取舍。'
+      ]},
+      {h:'保暖、回SAN与防雨',p:[
+        '背包自带保暖效果，进而提供理智回复；既然雨衣也在同一格，防雨能力也一并补上。',
+        '冬季与雨季探险的负担明显降低。'
+      ]},
+      {h:'自动拾取与无限堆叠',p:[
+        '自动收集地上物品——只捡背包中已经存在的种类，避免误拾杂物。若当前打开着月眼口袋，物品优先存入口袋，装满后兜底回背包。',
+        '背包内物品可无限堆叠，和<a class="wl" data-wiki="hslot">格子优化</a>的思路一脉相承。'
+      ]},
+      {h:'覆盖的背包与各自功能',p:[
+        '下列背包都同时获得护甲 / 位面防御、反伤、保暖回 SAN、防雨与自动拾取，站内物品无限堆叠；每种都能在配置里单独开关。',
+        '<b>普通背包</b>：基础款，全能改造的起点。<b>猪皮背包</b>：皮甲底子，防御更厚。',
+        '<b>保鲜背包</b>：自带保鲜，改成回 SAN + 防雨后更能长期囤货。',
+        '<b>坎普斯背包</b>：解锁制作（需要麋鹿茸），大容量配合无限堆叠。',
+        '<b>种子袋</b>：默认给到最强一档——种田的人不应该被打扰。',
+        '<b>糖果袋</b>：万圣节收藏款，同样享受全套改造。',
+        '<b>香料袋</b>：烹饪随行包，自动拾取会把已有的香料直接收进去。'
+      ]}
+    ],
+    rel:['hslot','hcane','hreturn']
+  },
+  'hsee':{
+    img:'assests/img/modicon/hsee.webp',
+    title:'让我看看', en:'HSee Inspector', cat:'装备工具', emoji:'👁️',
+    tags:['查看器','装备交换','5×5容器','双向同步'],
+    grad:'linear-gradient(135deg,#4bb8c4,#2f8d9c,#195860)',
+    cap:'右键一个目标，直接查看并交换它的装备与物品。',
+    kw:'查看器 HSee 右键 目标 装备 物品 交换 双向同步 呼吸光 猴子短刀',
+    sum:'HSee 便携查看器：右键目标查看其装备与物品，5×5 容器双向实时同步。',
+    info:[['当前版本','1.1'],['作者','hehu'],['制作','科学二本'],['容器布局','5×5（首行装备）'],['交互','拖拽取放 / 双向同步']],
+    secs:[
+      {h:'它解决什么问题',p:[
+        '在饥荒里想看别人（或猪人、兔子这类生物）身上带了什么，原版只能靠猜。让我看看就是个便携查看器：右键一个目标，直接开一个 5×5 的小窗口看它的装备和物品。',
+        '它用的是猴子短刀（cutless）造型，科学二本就能做，配置项可以关掉配方。'
+      ]},
+      {h:'5×5 容器怎么用',p:[
+        '打开后第一行是装备栏——帽子、护甲、手持物都在这里；下面几行是物品栏，跟原版背包一样。',
+        '你和目标之间可以拖拽取放：把东西拖进去给它，或拖出来给自己，两边实时同步。'
+      ]},
+      {h:'看得更清楚',p:[
+        '物品图标带彩色呼吸光，一堆东西里也能快速找到要看的那件。',
+        '所有功能都能单独开关，不想用某个效果就关掉。'
+      ]}
+    ],
+    rel:['hslot','hpack','hcane']
+  },
+  'hreturn':{
+    img:'assests/img/modicon/hreturn.webp',
+    title:'离线物品回收', en:'H-Return Items', cat:'格子与容器', emoji:'📮',
+    tags:['离线托管','归还箱','宽限期','防丢装'],
+    grad:'linear-gradient(135deg,#5b8fd4,#3a62a0,#203f6c)',
+    cap:'离线玩家的物品被安全托管，超期后在离开坐标生成归还箱。',
+    kw:'离线 返还 归还箱 托管 宽限期 服务器 物品 回归',
+    sum:'离线托管玩家物品：宽限期内回归自动归还，超期则在原地生成归还箱。',
+    info:[['当前版本','1.0'],['作者','hehu'],['宽限期','5 / 10 / 15 / 30 天可选'],['托管对象','离线玩家身上的物品']],
+    secs:[
+      {h:'它解决什么问题',p:[
+        '联机时有人掉线、被踢或者弃坑，身上的装备和物品就跟着消失了。这个模组把它们安全托管起来，避免辛苦攒的东西一夜清零。',
+        '纯服务端功能，适合长期服和朋友服。'
+      ]},
+      {h:'托管与归还',p:[
+        '玩家一离线，模组就记下他身上的物品和离开的坐标，把物品安全收起来，不会被别人捡走也不会烂掉。',
+        '如果他在宽限期内回来，物品自动原样归还，就像从没离开过。'
+      ]},
+      {h:'超期生成归还箱',p:[
+        '超过宽限期还没回来，物品会在他离开的坐标生成一个「归还箱」，房间里的人可以取回或按需处理。',
+        '宽限期可选 5、10、15、30 个游戏天数，也能整体关闭托管回到原版行为。'
+      ]}
+    ],
+    rel:['hslot','hpack','hpaper']
+  },
+  'htable':{
+    img:'assests/img/modicon/htable.webp',
+    title:'茶几优化', en:'H-Table Enhancement', cat:'格子与容器', emoji:'🪑',
+    tags:['防BOSS破坏','卡位','鸟笼永久','舔盐块无限'],
+    grad:'linear-gradient(135deg,#b0835c,#8a5a37,#4d301b)',
+    cap:'茶几不再被 BOSS 一拍就碎，还能当卡位装置使用。',
+    kw:'茶几 边桌 卡位 BOSS 破坏 鸟笼 永久 舔盐块 无限耐久 大虎 麻刺',
+    sum:'茶几防 BOSS 破坏可作卡位，鸟笼内鸟永久存活，舔盐块无限耐久。',
+    info:[['当前版本','1.6'],['作者','hehu'],['适用','联机版'],['核心','卡位与永久化']],
+    secs:[
+      {h:'它解决什么问题',p:[
+        '茶几（End Table）本来只是个摆设，BOSS 一拍就碎。这个模组让它变成可靠的卡位装置：BOSS 拆不掉，还能拿来挡路、围农场。',
+        '想拆掉它也有办法——用火烧，烧了就立刻消失，不会留下卡住的东西。'
+      ]},
+      {h:'顺手强化的几样东西',p:[
+        '花朵和植物活得更久，不用频繁补种；鸟笼里的鸟永久存活，不用担心饿死。',
+        '牛牛的舔盐块（saltlick）变成无限耐久；大虎（Ticoon）也获得强化。'
+      ]},
+      {h:'摆放更顺手',p:[
+        '麻刺之类的节点不再挡着放置，想在哪摆茶几就在哪摆。每个效果都能单独开关。'
+      ]}
+    ],
+    rel:['htree','hslot','hfood']
+  },
+  'htree':{
+    img:'assests/img/modicon/htree.webp',
+    title:'水中木优化', en:'H-Enhanced Waterlogged Tree', cat:'农场与食物', emoji:'🌳',
+    tags:['发光','夜间生长','恒温回SAN','粘液施肥','农场'],
+    grad:'linear-gradient(135deg,#4bb87a,#2f8d57,#1b5a38)',
+    cap:'水中木发光、树荫更大，作物夜里也能继续生长。',
+    kw:'水中木 农场 发光 遮蔽 树荫 粘液 施肥 恒温 回SAN 无花果 海带 格罗姆',
+    sum:'水中木发光并扩大树荫，配合粘液施肥与恒温光环，打造全天候农场。',
+    info:[['当前版本','2.8'],['作者','hehu'],['发光半径','可选 0 – 16.6'],['树荫范围','22 / 36 / 46'],['树下恒温','16℃']],
+    secs:[
+      {h:'它解决什么问题',p:[
+        '水中木（Ocean Tree）本身又高又遮光，种在旁边常常挡住农场。这个模组把它变成夜间农场的好帮手：树会发光，作物夜里也能长。',
+        '大树和藤蔓可以缩小，树荫范围更大，种田和走路都更舒服。'
+      ]},
+      {h:'树下的好处',p:[
+        '树下提供恒温约 16℃，夏天不热冬天不冷；格罗姆（Glommer）的光环和自愈效果也带到这里。',
+        '发光半径可选 0 到 16.6，树荫范围可选 22 / 36 / 46，按需调。'
+      ]},
+      {h:'无花果与粘液',p:[
+        '无花果（fig）结得更多、摘得更快，谁都能吃；粘液（slurper pelt）转化更快。',
+        '粘液肥料能让作物变成原生作物，不再枯萎；海带（kelp）摆放不留缝，码头地砖也不再挡放置。'
+      ]},
+      {h:'坐骑与开关',p:[
+        '坐骑也获得额外加成；战斗和农场的增益各有独立开关，每项都能单独关掉。'
+      ]}
+    ],
+    rel:['hfood','htable','hpack']
+  },
+  'hfood':{
+    img:'assests/img/modicon/hfood.webp',
+    title:'零食优化', en:'H-FOOD', cat:'农场与食物', emoji:'🍬',
+    tags:['零食','属性翻倍','冬季食物','万圣节糖果'],
+    grad:'linear-gradient(135deg,#f08aa8,#d15b83,#8e2c55)',
+    cap:'冬季零食与万圣节糖果的属性，按倍率放大到真正「像零食」。',
+    kw:'零食 冬季食物 万圣节糖果 属性翻倍 倍率 饱食 雪球 糖',
+    sum:'冬季零食与万圣节糖果的属性可按倍率放大，让节日小食真正顶用。',
+    info:[['当前版本','0.2'],['作者','hehu'],['冬季食物倍率','6 / 16 / 36 / 66 / 126×'],['万圣节糖果','可选倍率']],
+    secs:[
+      {h:'它解决什么问题',p:[
+        '冬季零食和万圣节糖果平时属性一般，吃了不太划算。这个模组直接把这些零食的属性翻倍，让节日存货真正有用。',
+        '比如冬季食物（winter food）和万圣节糖果（Halloween candy），倍率可以在配置里调。'
+      ]},
+      {h:'可调倍率',p:[
+        '冬季食物可选 6、16、36、66、126 倍；万圣节糖果也能选倍率。',
+        '出门带一点就能顶半顿饭，节日活动期间尤其明显。'
+      ]}
+    ],
+    rel:['htree','htable','hpond']
+  },
+  'hpaper':{
+    img:'assests/img/modicon/hpaper.webp',
+    title:'制图桌回收', en:'H-Cartography Desk Enhancement', cat:'制作与回收', emoji:'🗺️',
+    tags:['纸张回收','重制配方','蓝图','全服共享'],
+    grad:'linear-gradient(135deg,#d0b070,#a8843c,#6b4f1d)',
+    cap:'擦掉写过的纸，就能解锁对应物品的重制配方。',
+    kw:'制图桌 纸张 擦除 蓝图 食谱卡 配方 重制 全服共享 控制台',
+    sum:'擦除纸张解锁全服重制配方，阅读蓝图解锁本人配方，支持随机蓝图与食谱卡。',
+    info:[['当前版本','2.2'],['作者','hehu'],['纸张消耗','1 / 2 / 3 张可选'],['随机蓝图消耗','1 / 3 / 5 / 10 张可选'],['重置命令','c_hcart_reset()']],
+    secs:[
+      {h:'它解决什么问题',p:[
+        '蓝图、食谱卡、莎草纸（papyrus）用完之后通常就没用了。这个模组让它们能回收成可重制的配方，省得反复找。',
+        '擦除纸张解锁重制配方，全服共享；读一张蓝图只解锁自己的配方。'
+      ]},
+      {h:'回收方式',p:[
+        '擦除纸张（莎草纸）解锁重制配方，全服都能用；阅读蓝图解锁本人可用的重制配方。',
+        '可选开启随机蓝图、食谱卡和已知蓝图的重制配方，消耗 1 / 3 / 5 / 10 张纸可调。'
+      ]},
+      {h:'重置命令',p:[
+        '想清空所有重制配方，在控制台输入 c_hcart_reset() 即可全部遗忘，方便重新规划。',
+        '每项功能都能单独开关。'
+      ]}
+    ],
+    rel:['hreturn','hslot','hsee']
+  },
+  'hpond':{
+    img:'assests/img/modicon/hpond.webp',
+    title:'生态缸', en:'H-Pond', cat:'农场与食物', emoji:'🐟',
+    tags:['温泉养鱼','实体展示','实验性'],
+    grad:'linear-gradient(135deg,#4fc3d9,#2a90b0,#175c73)',
+    cap:'在温泉里圈养鱼虾鳗，并且用实体模型展示而不是剪影。',
+    kw:'生态缸 H-Pond 温泉 养鱼 鱼虾鳗 实体展示 剪影 实验代码',
+    sum:'实验性生态缸：温泉可圈养鱼虾鳗，并以实体模型而非剪影展示。',
+    info:[['当前版本','0.9.17'],['作者','hehu'],['定位','实验代码 / 生态缸'],['特色','鱼虾鳗实体展示']],
+    secs:[
+      {h:'它是什么',p:[
+        '这是一个实验性模组，核心是一个生态缸（Terrarium）展示：把鱼、虾、鳗鱼这些水生生物放进去，像水族箱一样展示。',
+        '目前定位是实验代码，主要用来验证实体展示效果。'
+      ]},
+      {h:'展示内容',p:[
+        '可以看到淡水鱼（pondfish）、活鳗鱼（pondeel）、龙虾（wobster）等实体在缸里活动。',
+        '配置项可以调整展示细节，方便继续调试。'
+      ]}
+    ],
+    rel:['htree','hfood','hsee']
+  }
+};
+
+
+// 官方物品数据（prefab -> 中英文名），来自游戏 inventoryimages 图集
+const ITEM_DATA={"alterguardianhat":{"zh":"启迪之冠","en":"Enlightened Crown"},"alterguardianhatshard":{"zh":"启迪碎片","en":"Enlightened Shard"},"amulet":{"zh":"重生护符","en":"Life Giving Amulet"},"ancienttree_seed":{"zh":"惊喜种子","en":"Surprising Seed"},"antlionhat":{"zh":"刮地皮头盔","en":"Turf-Raiser Helm"},"archive_lockbox":{"zh":"蒸馏的知识","en":"Distilled Knowledge"},"armor_lunarplant":{"zh":"亮茄盔甲","en":"Brightshade Armor"},"armor_voidcloth":{"zh":"虚空长袍","en":"Void Robe"},"armordreadstone":{"zh":"绝望石盔甲","en":"Dreadstone Armor"},"armorskeleton":{"zh":"骨头盔甲","en":"Bone Armor"},"ash":{"zh":"灰烬","en":"Ashes"},"backpack":{"zh":"背包","en":"Backpack"},"balloon":{"zh":"气球","en":"Balloon"},"beardhair":{"zh":"胡须","en":"Beard Hair"},"bearger_fur":{"zh":"熊皮","en":"Thick Fur"},"beargerfur_sack":{"zh":"极地熊獾桶","en":"Polar Bearger Bin"},"beefalo":{"zh":"皮弗娄牛","en":"Beefalo"},"beefalohat":{"zh":"牛角帽","en":"Beefalo Hat"},"beefalowool":{"zh":"牛毛","en":"Beefalo Wool"},"blueamulet":{"zh":"寒冰护符","en":"Chilled Amulet"},"bluegem":{"zh":"蓝宝石","en":"Blue Gem"},"bluemooneye":{"zh":"蓝色月眼","en":"Blue Moonlens"},"blueprint":{"zh":"蓝图","en":"Blueprint"},"boards":{"zh":"木板","en":"Boards"},"boneshard":{"zh":"骨头碎片","en":"Bone Shards"},"brush":{"zh":"刷子","en":"Brush"},"bullkelp_root":{"zh":"公牛海带茎","en":"Bull Kelp Stalk"},"butter":{"zh":"黄油","en":"Butter"},"butterfly":{"zh":"蝴蝶","en":"Butterfly"},"candybag":{"zh":"糖果袋","en":"Candy Bag"},"cane":{"zh":"步行手杖","en":"Walking Cane"},"cave_banana":{"zh":"香蕉","en":"Banana"},"charcoal":{"zh":"木炭","en":"Charcoal"},"chester_eyebone":{"zh":"眼骨","en":"Eye Bone"},"cookbook":{"zh":"烹饪指南","en":"Cookbook"},"cookiecuttershell":{"zh":"饼干切割机壳","en":"Cookie Cutter Shell"},"cookingrecipecard":{"zh":"{item}食谱卡","en":"{item} Recipe Card"},"coolant":{"zh":"核化液","en":"Nucleation Fluid"},"cutgrass":{"zh":"采下的草","en":"Cut Grass"},"cutless":{"zh":"木头短剑","en":"Cutless"},"cutreeds":{"zh":"采下的芦苇","en":"Cut Reeds"},"cutstone":{"zh":"石砖","en":"Cut Stone"},"deerclops_eyeball":{"zh":"独眼巨鹿眼球","en":"Deerclops Eyeball"},"deerclopseyeball_sentryward_kit":{"zh":"冰眼结晶器套装","en":"Ice Crystaleyezer Kit"},"dragon_scales":{"zh":"鳞片","en":"Scales"},"dreadstone":{"zh":"绝望石","en":"Dreadstone"},"dreadstonehat":{"zh":"绝望石头盔","en":"Dreadstone Helm"},"driftwood_log":{"zh":"浮木桩","en":"Driftwood Piece"},"dug_bananabush":{"zh":"香蕉丛","en":"Banana Bush"},"endtable":{"zh":"茶几","en":"End Table"},"feather_canary":{"zh":"黄色羽毛","en":"Saffron Feather"},"feather_crow":{"zh":"黑色羽毛","en":"Jet Feather"},"feather_robin":{"zh":"红色羽毛","en":"Crimson Feather"},"feather_robin_winter":{"zh":"蓝色羽毛","en":"Azure Feather"},"featherfan":{"zh":"羽毛扇","en":"Luxury Fan"},"fertilizer":{"zh":"便便桶","en":"Bucket-o-poop"},"fig":{"zh":"无花果","en":"Fig"},"firenettles":{"zh":"火荨麻叶","en":"Fire Nettle Fronds"},"firenettles_dried":{"zh":"干火荨麻叶","en":"Dried Fire Nettle Frond"},"firestaff":{"zh":"火魔杖","en":"Fire Staff"},"fish_box":{"zh":"锡鱼罐","en":"Tin Fishin' Bin"},"fishingrod":{"zh":"淡水钓竿","en":"Freshwater Fishing Rod"},"flint":{"zh":"燧石","en":"Flint"},"forgetmelots":{"zh":"必忘我","en":"Forget-Me-Lots"},"forgetmelots_dried":{"zh":"干必忘我","en":"Dried Forget-Me-Lots"},"fossil_piece":{"zh":"化石碎片","en":"Fossil Fragments"},"fruitflyfruit":{"zh":"友好果蝇果","en":"Friendly Fruit Fly Fruit"},"furtuft":{"zh":"毛丛","en":"Fur Tuft"},"gears":{"zh":"齿轮","en":"Gears"},"glommerflower":{"zh":"格罗姆花","en":"Glommer's Flower"},"glommerfuel":{"zh":"格罗姆的黏液","en":"Glommer's Goop"},"gnarwail_horn":{"zh":"一角鲸的角","en":"Gnarwail Horn"},"goldnugget":{"zh":"金块","en":"Gold Nugget"},"goose_feather":{"zh":"麋鹿鹅羽毛","en":"Down Feather"},"greenamulet":{"zh":"建造护符","en":"Construction Amulet"},"greengem":{"zh":"绿宝石","en":"Green Gem"},"greenmooneye":{"zh":"绿色月眼","en":"Green Moonlens"},"greenstaff":{"zh":"拆解魔杖","en":"Deconstruction Staff"},"guano":{"zh":"鸟粪","en":"Guano"},"halloweencandy_1":{"zh":"糖果苹果","en":"Candy Apple"},"halloweencandy_10":{"zh":"触手棒棒糖","en":"Tentacle Lolli"},"halloweencandy_11":{"zh":"巧克力猪","en":"Choco Pigs"},"halloweencandy_12":{"zh":"糖果虱","en":"Candy Lice"},"halloweencandy_13":{"zh":"无敌硬糖","en":"Otherworldly Jawbreaker"},"halloweencandy_14":{"zh":"熔岩椒","en":"Lava Pepper"},"halloweencandy_2":{"zh":"糖果玉米","en":"Candy Corn"},"halloweencandy_3":{"zh":"不太甜的玉米","en":"Not-So-Candy Corn"},"halloweencandy_4":{"zh":"粘液蜘蛛","en":"Gummy Spider"},"halloweencandy_5":{"zh":"浣猫糖果","en":"Catcoon Candy"},"halloweencandy_6":{"zh":"\\\"葡萄干\\\"","en":"\\\"Raisins\\\""},"halloweencandy_7":{"zh":"葡萄干","en":"Raisins"},"halloweencandy_8":{"zh":"鬼魂棒棒糖","en":"Ghost Pop"},"halloweencandy_9":{"zh":"果冻虫","en":"Jelly Worm"},"heatrock":{"zh":"暖石","en":"Thermal Stone"},"horn":{"zh":"牛角","en":"Beefalo Horn"},"horrorfuel":{"zh":"纯粹恐惧","en":"Pure Horror"},"houndstooth":{"zh":"犬牙","en":"Hound's Tooth"},"houndstooth_blowpipe":{"zh":"嚎弹炮","en":"Howlitzer"},"hutch_fishbowl":{"zh":"星空","en":"Star-sky"},"ice":{"zh":"冰","en":"Ice"},"icepack":{"zh":"保鲜背包","en":"Insulated Pack"},"icestaff":{"zh":"冰魔杖","en":"Ice Staff"},"icestaff2":{"zh":"闪冻魔杖","en":"Flash Freeze Staff"},"icestaff3":{"zh":"深冻魔杖","en":"Deep Freeze Staff"},"kelp":{"zh":"海带叶","en":"Kelp Fronds"},"kelp_dried":{"zh":"干海带叶","en":"Dried Kelp Fronds"},"klaussackkey":{"zh":"麋鹿茸","en":"Stag Antler"},"krampus_sack":{"zh":"坎普斯背包","en":"Krampus Sack"},"lightbulb":{"zh":"荧光果","en":"Light Bulb"},"lightcrab":{"zh":"发光蟹","en":"Crustashine"},"lighter":{"zh":"薇洛的打火机","en":"Willow's Lighter"},"lightflier":{"zh":"球状光虫","en":"Bulbous Lightbug"},"lightninggoathorn":{"zh":"伏特羊角","en":"Volt Goat Horn"},"livinglog":{"zh":"活木头","en":"Living Log"},"log":{"zh":"木头","en":"Log"},"lunar_seed":{"zh":"天体珠宝","en":"Celestial Jewel"},"lunarplant_husk":{"zh":"亮茄外壳","en":"Brightshade Husk"},"lunarplanthat":{"zh":"亮茄头盔","en":"Brightshade Helm"},"mandrake":{"zh":"曼德拉草","en":"Mandrake"},"manrabbit_tail":{"zh":"兔绒","en":"Bunny Puff"},"marble":{"zh":"大理石","en":"Marble"},"meat":{"zh":"肉","en":"Meat"},"messagebottle":{"zh":"瓶中信","en":"Message in a Bottle"},"messagebottleempty":{"zh":"空瓶子","en":"Empty Bottle"},"monkey_mediumhat":{"zh":"船长的三角帽","en":"Captain's Tricorn"},"monstermeat":{"zh":"怪物肉","en":"Monster Meat"},"moondial":{"zh":"月晷","en":"Moon Dial"},"moonglass":{"zh":"月亮碎片","en":"Moon Shard"},"moonrockcrater":{"zh":"带孔月岩","en":"Cratered Moonrock"},"moonrocknugget":{"zh":"月岩","en":"Moon Rock"},"mosquitofertilizer":{"zh":"嗡嗡肥料","en":"Fertilizzzer"},"nightmarefuel":{"zh":"噩梦燃料","en":"Nightmare Fuel"},"nitre":{"zh":"硝石","en":"Nitre"},"nutrientsgoggleshat":{"zh":"高级耕作先驱帽","en":"Premier Gardeneer Hat"},"oar":{"zh":"桨","en":"Oar"},"opalpreciousgem":{"zh":"彩虹宝石","en":"Iridescent Gem"},"opalstaff":{"zh":"唤月者魔杖","en":"Moon Caller's Staff"},"orangeamulet":{"zh":"懒人护符","en":"The Lazy Forager"},"orangegem":{"zh":"橙宝石","en":"Orange Gem"},"orangemooneye":{"zh":"橙色月眼","en":"Orange Moonlens"},"orangestaff":{"zh":"懒人魔杖","en":"The Lazy Explorer"},"palmcone_scale":{"zh":"棕榈松果树鳞片","en":"Palmcone Scale"},"palmcone_seed":{"zh":"棕榈松果树芽","en":"Palmcone Sprout"},"panflute":{"zh":"排箫","en":"Pan Flute"},"papyrus":{"zh":"莎草纸","en":"Papyrus"},"petals":{"zh":"花瓣","en":"Petals"},"petals_evil":{"zh":"深色花瓣","en":"Dark Petals"},"piggyback":{"zh":"猪皮包","en":"Piggyback"},"pigskin":{"zh":"猪皮","en":"Pig Skin"},"plantregistryhat":{"zh":"耕作先驱帽","en":"Gardeneer Hat"},"pondeel":{"zh":"活鳗鱼","en":"Live Eel"},"pondfish":{"zh":"淡水鱼","en":"Freshwater Fish"},"poop":{"zh":"粪肥","en":"Manure"},"purebrilliance":{"zh":"纯粹辉煌","en":"Pure Brilliance"},"purpleamulet":{"zh":"梦魇护符","en":"Nightmare Amulet"},"purplegem":{"zh":"紫宝石","en":"Purple Gem"},"purplemooneye":{"zh":"紫色月眼","en":"Purple Moonlens"},"rabbit":{"zh":"兔子","en":"Rabbit"},"rabbitkinghorn":{"zh":"挖洞兔号角","en":"Burrowing Horn"},"redgem":{"zh":"红宝石","en":"Red Gem"},"redmooneye":{"zh":"红色月眼","en":"Red Moonlens"},"rocks":{"zh":"石头","en":"Rocks"},"rope":{"zh":"绳子","en":"Rope"},"rottenegg":{"zh":"腐烂鸟蛋","en":"Rotten Egg"},"saddle_race":{"zh":"闪亮鞍具","en":"Glossamer Saddle"},"saddle_shadow":{"zh":"梦魇鞍具","en":"Nightmare Saddle"},"saltlick_improved":{"zh":"美味舔盐块","en":"Gourmet Salt Lick"},"saltrock":{"zh":"盐晶","en":"Salt Crystals"},"scandata":{"zh":"生物数据","en":"Bio Data"},"security_pulse_cage":{"zh":"火花柜","en":"Spark Ark"},"security_pulse_cage_full":{"zh":"火花柜","en":"Spark Ark"},"seedpouch":{"zh":"种子袋","en":"Seed Pack-It"},"seeds":{"zh":"种子","en":"Seeds"},"sentryward":{"zh":"月眼守卫","en":"Ocuvigil"},"shadow_battleaxe":{"zh":"暗影槌","en":"Shadow Maul"},"shadow_beef_bell":{"zh":"阴郁皮弗娄牛铃","en":"Beefalo Gloom Bell"},"shadowheart":{"zh":"暗影心房","en":"Shadow Atrium"},"shadowheart_infused":{"zh":"附身暗影心房","en":"Possessed Shadow Atrium"},"shroom_skin":{"zh":"蘑菇皮","en":"Shroom Skin"},"silk":{"zh":"蜘蛛丝","en":"Silk"},"skeletonhat":{"zh":"骨头头盔","en":"Bone Helm"},"sketch":{"zh":"{item}草图","en":"{item} Sketch"},"sleepbomb":{"zh":"睡袋","en":"Napsack"},"slurper_pelt":{"zh":"啜食者皮","en":"Slurper Pelt"},"slurtle_shellpieces":{"zh":"外壳碎片","en":"Broken Shell"},"spicepack":{"zh":"厨师袋","en":"Chef Pouch"},"spider":{"zh":"蜘蛛","en":"Spider"},"spidergland":{"zh":"蜘蛛腺","en":"Spider Gland"},"spoiled_food":{"zh":"腐烂物","en":"Rot"},"staff_lunarplant":{"zh":"亮茄魔杖","en":"Brightshade Staff"},"stash_map":{"zh":"海盗地图","en":"Pirate Map"},"steelwool":{"zh":"钢丝绵","en":"Steel Wool"},"stinger":{"zh":"针刺","en":"Stinger"},"sword_lunarplant":{"zh":"亮茄剑","en":"Brightshade Sword"},"tacklesketch":{"zh":"{item}广告","en":"{item} Advert"},"telestaff":{"zh":"传送魔杖","en":"Telelocator Staff"},"tentaclespots":{"zh":"触手皮","en":"Tentacle Spots"},"thulecite":{"zh":"铥矿","en":"Thulecite"},"thulecite_pieces":{"zh":"铥矿碎片","en":"Thulecite Fragments"},"thurible":{"zh":"暗影香炉","en":"Shadow Thurible"},"tillweed":{"zh":"犁地草","en":"Tillweeds"},"tillweed_dried":{"zh":"干犁地草","en":"Dried Tillweed"},"townportal":{"zh":"懒人传送塔","en":"The Lazy Deserter"},"townportaltalisman":{"zh":"沙之石","en":"Desert Stone"},"transistor":{"zh":"电子元件","en":"Electrical Doodad"},"trap":{"zh":"陷阱","en":"Trap"},"treegrowthsolution":{"zh":"树果酱","en":"Tree Jam"},"trinket_1":{"zh":"熔化的弹珠","en":"Melty Marbles"},"trinket_10":{"zh":"二手假牙","en":"Second-hand Dentures"},"trinket_11":{"zh":"机器人玩偶","en":"Lying Robot"},"trinket_12":{"zh":"干瘪的触手","en":"Dessicated Tentacle"},"trinket_13":{"zh":"地精奶奶","en":"Gnomette"},"trinket_14":{"zh":"漏水的茶杯","en":"Leaky Teacup"},"trinket_15":{"zh":"白色主教","en":"White Bishop"},"trinket_16":{"zh":"黑色主教","en":"Black Bishop"},"trinket_17":{"zh":"弯曲的叉子","en":"Bent Spork"},"trinket_18":{"zh":"玩具木马","en":"Toy Trojan Horse"},"trinket_19":{"zh":"失衡陀螺","en":"Unbalanced Top"},"trinket_2":{"zh":"假卡祖笛","en":"Fake Kazoo"},"trinket_20":{"zh":"痒痒挠","en":"Back Scratcher"},"trinket_21":{"zh":"破搅拌器","en":"Beaten Beater"},"trinket_22":{"zh":"磨损的纱线","en":"Frayed Yarn"},"trinket_23":{"zh":"鞋拔子","en":"Shoe Horn"},"trinket_24":{"zh":"幸运猫扎尔","en":"Lucky Cat Jar"},"trinket_25":{"zh":"臭气制造器","en":"Air Unfreshener"},"trinket_26":{"zh":"土豆杯","en":"Potato Cup"},"trinket_27":{"zh":"钢丝衣架","en":"Wire Hanger"},"trinket_28":{"zh":"白色战车","en":"White Rook"},"trinket_29":{"zh":"黑色战车","en":"Black Rook"},"trinket_3":{"zh":"戈尔迪之结","en":"Gord's Knot"},"trinket_30":{"zh":"白色骑士","en":"White Knight"},"trinket_31":{"zh":"黑色骑士","en":"Black Knight"},"trinket_4":{"zh":"地精爷爷","en":"Gnome"},"trinket_5":{"zh":"迷你火箭","en":"Tiny Rocketship"},"trinket_6":{"zh":"烂电线","en":"Frazzled Wires"},"trinket_7":{"zh":"杯子和球","en":"Ball and Cup"},"trinket_8":{"zh":"硬化橡胶塞","en":"Hardened Rubber Bung"},"trinket_9":{"zh":"不搭的纽扣","en":"Mismatched Buttons"},"twigs":{"zh":"树枝","en":"Twigs"},"voidcloth":{"zh":"暗影碎布","en":"Dark Tatters"},"voidcloth_boomerang":{"zh":"阴郁回旋镖","en":"Gloomerang"},"voidcloth_umbrella":{"zh":"暗影伞","en":"Umbralla"},"wagpunk_bits":{"zh":"废料","en":"Scrap"},"walrus_tusk":{"zh":"海象牙","en":"Walrus Tusk"},"wateringcan":{"zh":"空浇水壶","en":"Empty Watering Can"},"winter_food1":{"zh":"小姜饼","en":"Gingerbread Cookie"},"winter_food2":{"zh":"糖曲奇饼","en":"Sugar Cookie"},"winter_food3":{"zh":"拐杖糖","en":"Candy Cane"},"winter_food4":{"zh":"永远的水果蛋糕","en":"Eternal Fruitcake"},"winter_food5":{"zh":"巧克力原木蛋糕","en":"Chocolate Log Cake"},"winter_food6":{"zh":"李子布丁","en":"Plum Pudding"},"winter_food7":{"zh":"苹果酒","en":"Apple Cider"},"winter_food8":{"zh":"热可可","en":"Hot Cocoa"},"winter_food9":{"zh":"美味的蛋酒","en":"Heavenly Eggnog"},"wobster_moonglass_land":{"zh":"","en":""},"wobster_sheller_land":{"zh":"龙虾","en":"Wobster"},"wx78_foodbrick":{"zh":"营养砖","en":"Nutribrick"},"yellowamulet":{"zh":"魔光护符","en":"Magiluminescence"},"yellowgem":{"zh":"黄宝石","en":"Yellow Gem"},"yellowmooneye":{"zh":"黄色月眼","en":"Yellow Moonlens"},"yellowstaff":{"zh":"唤星者魔杖","en":"Star Caller's Staff"}};
+// 中文名 -> prefab（用官方中文名；短名/歧义名不收，避免误伤正文）
+const ITEM={};
+for(const [pf,v] of Object.entries(ITEM_DATA)){
+  if(v.zh && v.zh.length>=2) ITEM[v.zh]=pf;
+}
+Object.assign(ITEM,{
+ '手杖':'cane','海象牙手杖':'cane','行走手杖':'cane','黄金手杖':'cane',
+ '金斧':'goldenaxe','金镐':'goldenpickaxe','金铲':'goldenshovel',
+ '六色宝石':'bluegem','宝石':'bluegem','蓝宝石':'bluegem','红宝石':'redgem','绿宝石':'greengem',
+ '紫宝石':'purplegem','橙宝石':'orangegem','黄宝石':'yellowgem','纯宝石':'opalpreciousgem',
+ '月眼':'moonrocknugget','眼之恐怖':'bluegem','星空':'moonrocknugget',
+ '切斯特眼骨':'chester_eyebone','眼骨':'chester_eyebone','哈奇鱼缸':'hutch_fishbowl',
+ '坎普斯背包':'krampus_sack','猪皮背包':'piggyback','保鲜背包':'icepack','种子袋':'seedpouch',
+ '香料袋':'spicepack','普通背包':'backpack','糖果袋':'candybag',
+ '彩虹宝石':'opalpreciousgem','虹彩法杖':'opalstaff','独眼巨鹿眼球':'deerclops_eyeball',
+ '启迪碎片':'alterguardianhatshard','启迪之冠':'alterguardianhat','天体珠宝':'lunar_seed',
+ '龙鳞':'dragon_scales','鹅毛':'goose_feather','羽毛扇':'featherfan','熊皮':'bearger_fur',
+ '骷髅帽':'skeletonhat','骷髅甲':'armorskeleton','香炉':'thurible',
+ '睡眠炸弹':'sleepbomb','蘑菇皮':'shroom_skin','活木':'livinglog',
+ '暗影之心':'shadowheart','恐怖燃料':'horrorfuel','铥矿碎片':'thulecite_pieces',
+ '莎草纸':'papyrus','食谱卡':'cookingrecipecard','冬季食物':'winter_food1',
+ '淡水鱼':'pondfish','活鳗鱼':'pondeel','龙虾':'wobster_sheller_land','生态缸':'terrarium',
+ '猴子短刀':'cutless','切斯特':'chester_eyebone','眼骨':'chester_eyebone',
+ '铥矿':'thulecite','噩梦燃料':'nightmarefuel','纯粹的辉煌':'purebrilliance',
+ '绿宝石护符':'greenamulet','红护符':'redgem','蓝护符':'blueamulet','紫护符':'purpleamulet','黄护符':'yellowamulet','橙护符':'orangeamulet',
+ '冰法杖':'icestaff','火法杖':'firestaff','传送法杖':'telestaff','橙色法杖':'orangestaff','黄色法杖':'yellowstaff',
+ '格罗姆的花':'glommerflower','格罗姆花':'glommerflower','格罗姆':'glommerflower',
+ '水母':'wobster_sheller_land','鱼':'pondfish','虾':'pondfish','鳗鱼':'pondeel',
+ '农场':'slow_farmplot','耕地':'slow_farmplot','茶几':'endtable','鸟笼':'birdcage',
+ '舔盐块':'saltlick_improved','锅':'cookpot','冰箱':'icepack','箱子':'treasurechest',
+ '海带':'kelp','干海带':'kelp_dried','藤蔓':'kelp','无花果':'fig','粘液':'slurper_pelt',
+ '树根':'bullkelp_root','浮木':'driftwood_log','活木':'livinglog','桦栗果':'log',
+ '蓝图':'blueprint','擦除的纸':'papyrus','纸':'papyrus','配方卡':'cookingrecipecard',
+ '糖果袋':'candybag','万圣节糖果':'halloweencandy_1','冬季零食':'winter_food1',
+ ' Mess':'messagebottle','消息瓶':'messagebottle','空瓶':'messagebottleempty',
+ '猴子女帽':'monkey_mediumhat','兔子':'rabbit','猪王':'pigskin','蜘蛛':'spider',
+ '虎鲸':'gnarwail_horn','海象':'walrus_tusk','海象牙':'walrus_tusk','象牙':'walrus_tusk',
+ '坚定之冠':'alterguardianhat','天体印章':'alterguardianhatshard','暗影之心':'shadowheart',
+ '虚空布':'voidcloth','虚空布甲':'armor_voidcloth','月岩':'moonrocknugget','月岩碎片':'moonrocknugget',
+ '红色月眼':'redmooneye','蓝色月眼':'bluemooneye','绿色月眼':'greenmooneye','紫色月眼':'purplemooneye',
+ '橙色月眼':'orangemooneye','黄色月眼':'yellowmooneye','月岩坑':'moonrockcrater'
+});
+const ITEM_DIR='assests/img/items/';
+// 只在纯文本节点包图标，不碰已有 .wl 内链 / .iw / a
+function decorateItems(root){
+  const terms=Object.keys(ITEM).filter(t=>t.trim()).sort((a,b)=>b.length-a.length);
+  if(!terms.length)return;
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{
+    acceptNode(n){return (n.parentElement&&n.parentElement.closest('.iw,.wl,a,script,style,.infobox'))?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;}
+  });
+  const nodes=[];let n;while((n=walker.nextNode()))nodes.push(n);
+  const re=new RegExp(terms.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
+  for(const node of nodes){
+    const text=node.nodeValue;if(!text||text.length<2)continue;
+    re.lastIndex=0;
+    let out='',last=0,found=false,m;
+    while((m=re.exec(text))){
+      const t=m[0];if(!ITEM[t])continue;
+      out+=text.slice(last,m.index);
+      out+=`<span class="iw" data-item="${ITEM[t]}" tabindex="0" role="button" aria-label="${t}"><img src="${ITEM_DIR}${ITEM[t]}.webp" alt=""><span class="it">${t}</span></span>`;
+      last=m.index+t.length;found=true;
+    }
+    if(!found)continue;
+    out+=text.slice(last);
+    const span=document.createElement('span');span.innerHTML=out;
+    node.parentNode.replaceChild(span,node);
+  }
+}
+// 词条内链无 href，补 tabindex 使其可被 Tab 聚焦
+function tabbifyLinks(root){
+  root.querySelectorAll('.wl[data-wiki]').forEach(a=>{
+    if(!a.hasAttribute('tabindex')){a.setAttribute('tabindex','0');a.setAttribute('role','link');}
+  });
+}
+// 物品悬浮卡（无跳转，仅展示大图+中英 prefab）
+// 注意：此块在 $ 定义之前，不能用 $，否则 TDZ ReferenceError 白屏
+const ic=document.getElementById('itemCard');let ict;
+document.addEventListener('mouseover',e=>{
+  const a=e.target.closest('.iw[data-item]');if(!a)return;
+  clearTimeout(ict);const pf=a.dataset.item,d=ITEM_DATA[pf];if(!d)return;
+  ic.innerHTML=`<div class="ic-top"><div class="ic-img"><img src="${ITEM_DIR}${pf}.webp" alt=""></div><div><div class="ic-zh">${d.zh||pf}</div><div class="ic-en">${d.en||''}</div><div class="ic-pf" data-pf="${pf}">${pf}</div></div></div>`;
+  ic.classList.add('show');
+  const r=a.getBoundingClientRect(),ch=ic.offsetHeight;
+  ic.style.left=Math.max(10,Math.min(r.left+r.width/2-135,innerWidth-280))+'px';
+  ic.style.top=Math.max(10,r.bottom+10+ch>innerHeight-10?r.top-ch-10:r.bottom+10)+'px';
+});
+document.addEventListener('mouseout',e=>{const a=e.target.closest('.iw[data-item]');if(a&&!ic.contains(e.relatedTarget))ict=setTimeout(()=>ic.classList.remove('show'),200);});
+ic.onmouseenter=()=>clearTimeout(ict);ic.onmouseleave=()=>ict=setTimeout(()=>ic.classList.remove('show'),200);
+// 点击悬浮卡复制 prefab 名（file:// 下 clipboard API 可能不可用，做 fallback）
+function copyPrefab(pf){
+  const done=()=>{
+    const zh=ic.querySelector('.ic-zh');const pfEl=ic.querySelector('.ic-pf');
+    if(zh&&!zh.dataset.done){zh.dataset.done='1';zh.textContent=(zh.textContent||pf)+' ✓';}
+    if(pfEl)pfEl.classList.add('copied');
+  };
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(pf).then(done).catch(()=>fallback());}
+  else fallback();
+  function fallback(){
+    const ta=document.createElement('textarea');ta.value=pf;ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand('copy');done();}catch(e){}
+    document.body.removeChild(ta);
+  }
+}
+ic.onclick=()=>{const el=ic.querySelector('.ic-pf');if(el)copyPrefab(el.dataset.pf);};
+
+const CATS=['装备工具','格子与容器','农场与食物','制作与回收'];
+const $=s=>document.querySelector(s);
+const list=()=>Object.entries(WIKIS);
+const stats=()=>{const m=new Map();list().forEach(([,w])=>new Set([...(w.tags||[]),w.cat]).forEach(t=>m.set(t,(m.get(t)||0)+1)));return [...m].sort((a,b)=>b[1]-a[1]);};
+const img=w=>w.img?`<img src="${w.img}" loading="lazy" alt="">`:'';
+// mod 方形小图标（modinfo 的 modicon），用于标题/卡片/目录，替代 emoji
+const micon=(w,cls='mi')=>w.img?`<img class="${cls}" src="${w.img}" alt="">`:'';
+const card=([id,w])=>`<div class="card" data-wiki="${id}"><div class="thumb" style="background:${w.grad}">${w.img?img(w):w.emoji}<div class="desc">${w.sum}</div></div><div class="body"><h3>${micon(w)}${w.title}</h3></div></div>`;
+const grid=a=>`<div class="card-grid">${a.map(card).join('')}</div>`;
+const chips=(active,small)=>`<div class="${small?'toc-tags':'tagbar'}">${stats().map(([t,n])=>`<div class="tagchip${t===active?' active':''}" data-tag="${t}"># ${t}${small?'':` <span style="opacity:.6">${n}</span>`}</div>`).join('')}</div>`;
+const article=([id,w])=>`<article class="article" id="a-${id}" data-id="${id}">
+<div class="article-head plain"><h1>${micon(w)}${w.title}<span class="en-inline">${w.en}</span></h1><div class="article-tags">${[...new Set([w.cat,...(w.tags||[])])].map(t=>`<div class="tagchip" data-tag="${t}"># ${t}</div>`).join('')}</div></div>
+<div class="cover" style="background:${w.grad}">${w.img?img(w):w.emoji}<div class="cap">${w.cap}</div></div>
+<div class="infobox">${w.info.map(([k,v])=>`<div class="info-row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>
+<div class="lede">${w.sum}</div>
+${w.secs.map((s,i)=>`<section class="section" id="${id}-s${i}"><h2>${i+1}. ${s.h}</h2>${s.p.map(p=>`<p>${p}</p>`).join('')}</section>`).join('')}
+<div class="related"><h2>🔗 相关模组</h2><div class="rel-grid">${w.rel.map(r=>{const x=WIKIS[r];return x?`<div class="rel-card" data-wiki="${r}"><div class="rt" style="background:${x.grad}">${x.img?img(x):x.emoji}</div><div class="rb">${x.emoji} ${x.title}</div></div>`:'';}).join('')}</div></div>
+</article>`;
+let cur=null,shown=null,feed=[];
+const keys=()=>list().map(([id])=>id);
+const nextId=()=>{const k=keys(),i=k.indexOf(feed[feed.length-1]);return k[(i+1)%k.length];};
+const moreHTML=()=>`<button class="more" data-more>继续阅读 · ${WIKIS[nextId()].title} ↓</button>`;
+function nav(){
+  const ids=list(),opens=[...$('#sidebarNav').querySelectorAll('.nav-group')].map(d=>d.open);
+  $('#sidebarNav').innerHTML=CATS.map((c,i)=>`<details class="nav-group"${opens[i]===false?'':' open'}><summary>${c}</summary>${ids.filter(([,w])=>w.cat===c).map(([id,w])=>`<div class="nav-item${id===cur?' active':''}" data-wiki="${id}">${micon(w,"mi")}<span>${w.title}</span></div>`).join('')}</details>`).join('');
+}
+function right(rel,toc){
+  const head=(toc?`<h5>本页目录</h5><div class="toc-list">${toc.map((h,i)=>`<div class="toc-item${i?'':' active'}" data-sec="${i}">${i+1}. ${h}</div>`).join('')}</div>`:'')+'<h5>相关模组</h5>';
+  $('#toc').innerHTML=head+`<div class="toc-list rel-list">${(rel||[]).map(id=>{const w=WIKIS[id];return w?`<div class="toc-item" data-wiki="${id}">${micon(w,'mi')}${w.title}</div>`:'';}).join('')}</div><details class="tag-fold"><summary>标签 · ${stats().length}</summary>${chips('',1)}</details>`;
+}
+// 右栏随滚动同步：本页目录高亮当前章节；相关模组高亮当前读到的模组（绿条跟随）
+let rightFor=null;
+function setRightArticle(id){
+  const w=WIKIS[id];if(!w)return;
+  if(rightFor===id)return;
+  rightFor=id;
+  const heads=[...$('#toc').querySelectorAll('h5')];
+  const hasToc=heads.some(e=>e.textContent.includes('本页目录'));
+  const lists=$('#toc').querySelectorAll('.toc-list');
+  if(hasToc&&lists.length){
+    lists[0].innerHTML=w.secs.map((s,i)=>`<div class="toc-item${i?'':' active'}" data-sec="${i}">${i+1}. ${s.h}</div>`).join('');
+  }
+}
+function syncRight(){
+  const c=$('#content'),arts=[...c.querySelectorAll('.article')];
+  if(!arts.length)return;
+  const line=c.getBoundingClientRect().top+140;
+  let aid=arts[0].dataset.id;
+  for(const a of arts){if(a.getBoundingClientRect().top<=line)aid=a.dataset.id;}
+  setRightArticle(aid);
+  // 当前章节
+  const art=document.getElementById('a-'+aid);
+  if(art){
+    const secs=[...art.querySelectorAll('.section')];
+    let si=0;
+    for(let i=0;i<secs.length;i++){if(secs[i].getBoundingClientRect().top<=line+20)si=i;}
+    $('#toc').querySelectorAll('.toc-item[data-sec]').forEach(n=>n.classList.toggle('active',+n.dataset.sec===si));
+  }
+  // 相关模组：当前读到的那一条亮起（绿条随滚动移动）
+  // 相关模组不随滚动高亮（用户要求去掉绿条）
+}
+let rightTick=false;
+$('#content').addEventListener('scroll',()=>{
+  if(rightTick)return;rightTick=true;
+  requestAnimationFrame(()=>{rightTick=false;syncRight();});
+},{passive:true});
+// 渐隐方向：顶部到顶则不加 fade-top，底部到底则不加 fade-bottom
+function updateFade(){
+  const c=$('#content');
+  c.classList.toggle('fade-top',c.scrollTop>4);
+  c.classList.toggle('fade-bottom',c.scrollTop+c.clientHeight<c.scrollHeight-4);
+}
+$('#content').addEventListener('scroll',updateFade,{passive:true});
+window.addEventListener('hashchange',()=>requestAnimationFrame(updateFade));
+let obs,navLock=0;
+const setActive=id=>$('#sidebarNav').querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.wiki===id));
+// 切换模组后把左栏滚动到高亮项（跨大组时尤其需要）
+function scrollNavActive(id){
+  const n=$('#sidebarNav'),a=n.querySelector('.nav-item.active');if(!a)return;
+  const g=a.closest('.nav-group');if(g)g.open=true;
+  const ar=a.getBoundingClientRect(),nr=n.getBoundingClientRect();
+  n.scrollTop+=(ar.top-nr.top)-(n.clientHeight-ar.height)/2;
+}
+function activeOnScroll(){
+  if(obs)obs.disconnect();
+  obs=new IntersectionObserver(es=>es.forEach(e=>{
+    if(Date.now()<navLock||!e.isIntersecting)return;
+    setActive(e.target.dataset.id);
+  }),{root:$('#content'),rootMargin:'-15% 0px -75% 0px'});
+  $('#content').querySelectorAll('.article').forEach(a=>obs.observe(a));
+}
+function render(){
+  const h=location.hash,m=h.match(/^#\/w\/(.+)$/),g=h.match(/^#\/tag\/(.+)$/);
+  cur=m&&WIKIS[m[1]]?m[1]:null;
+  const tag=g&&decodeURIComponent(g[1]),ids=list(),c=$('#content');
+  nav();
+  if(cur){
+    feed=[cur];shown=cur;
+    c.innerHTML=`<div class="feed">${article([cur,WIKIS[cur]])}${moreHTML()}</div>`;
+    const w=WIKIS[cur];right(w.rel,w.secs.map(s=>s.h));rightFor=cur;
+  }else if(tag&&stats().some(([t])=>t===tag)){
+    const items=ids.filter(([,w])=>w.cat===tag||(w.tags||[]).includes(tag));
+    c.innerHTML=`<div class="article-head plain"><h1># ${tag}</h1></div>${chips(tag)}${grid(items)}`;
+    right(items.slice(0,8).map(([id])=>id));
+  }else{
+    c.innerHTML=`<div class="hero"><h1>探索 <span>H-MOD</span> 模组世界</h1></div>${chips()}${CATS.map(cat=>`<div class="section-h"><h2>${cat}</h2></div>${grid(ids.filter(([,w])=>w.cat===cat))}`).join('')}`;
+    right(ids.slice(0,8).map(([id])=>id));
+  }
+  c.scrollTop=0;decorateItems(c);tabbifyLinks(c);activeOnScroll();scrollNavActive(cur);syncRight();updateFade();updateTagFade();
+  if(input.value.trim())hl(input.value.trim().toLowerCase());
+}
+const input=$('#searchInput'),sug=$('#suggest'),clr=$('#clearBtn'),cnt=$('#findCount');
+let ms=[],si=-1,marks=[],mi=-1;
+const paint=()=>{cnt.textContent=marks.length?`${mi+1}/${marks.length}`:'0/0';marks.forEach((m,i)=>m.classList.toggle('cur',i===mi));};
+function clearMarks(){marks.forEach(m=>m.parentNode&&m.replaceWith(document.createTextNode(m.textContent)));marks=[];mi=-1;cnt.textContent='0/0';}
+function hl(q){
+  clearMarks();if(!q)return;
+  const w=document.createTreeWalker($('#content'),NodeFilter.SHOW_TEXT,{acceptNode:n=>n.nodeValue.toLowerCase().includes(q)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT}),ns=[];let n;
+  while(n=w.nextNode())ns.push(n);
+  ns.forEach(n=>{
+    const t=n.nodeValue,l=t.toLowerCase();let i=l.indexOf(q),p=0,f;
+    while(i>=0){f=f||document.createDocumentFragment();f.append(document.createTextNode(t.slice(p,i)));const m=document.createElement('mark');m.className='hl';m.textContent=t.slice(i,i+q.length);f.append(m);marks.push(m);p=i+q.length;i=l.indexOf(q,p);}
+    if(f){f.append(document.createTextNode(t.slice(p)));n.replaceWith(f);}
+  });
+  mi=marks.length?0:-1;paint();
+}
+const step=d=>{if(!marks.length)return;mi=(mi+d+marks.length)%marks.length;paint();marks[mi].scrollIntoView({block:'center',behavior:'smooth'});};
+function search(){
+  const q=input.value.trim().toLowerCase();clr.classList.toggle('show',!!input.value);
+  sug.innerHTML='';sug.classList.remove('show');si=-1;hl(q);
+  ms=q?list().filter(([id,w])=>(w.title+w.en+w.sum+w.kw+w.cat+(w.tags||[]).join(' ')).toLowerCase().includes(q)):[];
+  if(!q)return;
+  if(!ms.length){sug.innerHTML='<div class="suggest-empty">没有找到匹配模组</div>';sug.classList.add('show');return;}
+  sug.innerHTML=ms.slice(0,6).map(([id,w],i)=>`<div class="suggest-item${i?'':' active'}" data-wiki="${id}"><span class="si-emoji">${micon(w,"mi")}</span><span><div class="si-t">${w.title}</div><div class="si-c">${w.cat} · ${w.en}</div></span></div>`).join('');
+  sug.classList.add('show');si=0;
+}
+const mark=i=>{const ns=sug.querySelectorAll('.suggest-item');ns.forEach(n=>n.classList.remove('active'));if(ns[i])ns[i].classList.add('active');si=i;};
+const wc=$('#wlCard');let wt,drag,lastDrag=0;
+const hide=()=>wc.classList.remove('show');
+document.addEventListener('mouseover',e=>{
+  const a=e.target.closest('.wl[data-wiki]');if(!a)return;
+  clearTimeout(wt);const w=WIKIS[a.dataset.wiki];if(!w)return;
+  wc.dataset.wiki=a.dataset.wiki;
+  wc.innerHTML=`<div class="wc-top"><div class="wc-cover" style="background:${w.grad}">${w.img?img(w):w.emoji}</div><div><h4>${micon(w,"mi")}${w.title}</h4><div class="wc-sum">${w.sum}</div></div></div><div class="wc-tags"><span class="cat">${w.cat}</span>${(w.tags||[]).slice(0,5).map(t=>`<span># ${t}</span>`).join('')}</div>`;
+  wc.classList.add('show');
+  const r=a.getBoundingClientRect(),ch=wc.offsetHeight;
+  wc.style.left=Math.max(10,Math.min(r.left+r.width/2-150,innerWidth-310))+'px';
+  wc.style.top=Math.max(10,r.bottom+10+ch>innerHeight-10?r.top-ch-10:r.bottom+10)+'px';
+});
+document.addEventListener('mouseout',e=>{const a=e.target.closest('.wl[data-wiki]');if(a&&!wc.contains(e.relatedTarget))wt=setTimeout(hide,220);});
+wc.onmouseenter=()=>clearTimeout(wt);wc.onmouseleave=()=>wt=setTimeout(hide,220);
+wc.onclick=()=>{const id=wc.dataset.wiki;hide();if(id)go(id);};
+function updateTagFade(){
+  document.querySelectorAll('.toc-tags').forEach(t=>{
+    t.classList.toggle('fade-top',t.scrollTop>4);
+    t.classList.toggle('fade-bottom',t.scrollTop+t.clientHeight<t.scrollHeight-4);
+  });
+}
+document.addEventListener('scroll',e=>{if(e.target&&e.target.classList&&e.target.classList.contains('toc-tags'))updateTagFade();},true);
+document.addEventListener('mousedown',e=>{
+  const b=e.target.closest('.tagbar');
+  if(b&&b.scrollWidth>b.clientWidth){drag={b,x:e.clientX,y:e.clientY,l:b.scrollLeft,t:b.scrollTop,axis:'x',m:0};return;}
+  const t=e.target.closest('.toc-tags');
+  if(t&&t.scrollHeight>t.clientHeight)drag={b:t,x:e.clientX,y:e.clientY,l:t.scrollLeft,t:t.scrollTop,axis:'y',m:0};
+});
+document.addEventListener('mousemove',e=>{if(!drag)return;const axis=drag.axis||'x';const d=(axis==='y'?e.clientY-drag.y:e.clientX-drag.x);if(Math.abs(d)>4)drag.m=1;if(drag.m){drag.b.classList.add('dragging');if(axis==='y')drag.b.scrollTop=drag.t-d;else drag.b.scrollLeft=drag.l-d;}});
+document.addEventListener('mouseup',()=>{if(drag&&drag.m)lastDrag=Date.now();if(drag)drag.b.classList.remove('dragging');drag=null;});
+function go(id,tag){hide();navLock=Date.now()+400;const h=tag?`#/tag/${encodeURIComponent(tag)}`:id?`#/w/${id}`:'#/';location.hash===h?render():location.hash=h;}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-home]'))return go(null);
+  const more=e.target.closest('[data-more]');
+  if(more){
+    const id=nextId();feed.push(id);shown=id;
+    more.insertAdjacentHTML('beforebegin',article([id,WIKIS[id]]));decorateItems($('#a-'+id));tabbifyLinks($('#a-'+id));
+    more.textContent=`继续阅读 · ${WIKIS[nextId()].title} ↓`;
+    setRightArticle(id);navLock=Date.now()+400;setActive(id);scrollNavActive(id);obs.observe($('#a-'+id));syncRight();
+    if(input.value.trim())hl(input.value.trim().toLowerCase());
+    return;
+  }
+  const t=e.target.closest('[data-tag]');if(t){if(Date.now()-lastDrag<150)return;return go(null,t.dataset.tag);}
+  const w=e.target.closest('[data-wiki]');
+  if(w){
+    if(e.ctrlKey||e.metaKey){const g=w.closest('.nav-group');if(g)g.open=false;return;}
+    const id=w.dataset.wiki;
+    if(w.classList.contains('nav-item')&&feed.includes(id)){
+      const node=$('#a-'+id);if(!node)return go(id);
+      navLock=Date.now()+800;
+      shown=id;history.replaceState(null,'','#/w/'+id);setActive(id);scrollNavActive(id);
+      setRightArticle(id);rightFor=id;
+      node.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
+    return go(id);
+  }
+  const s=e.target.closest('[data-sec]');if(s){document.querySelectorAll('#toc .toc-item[data-sec]').forEach(n=>n.classList.remove('active'));s.classList.add('active');document.getElementById(shown+'-s'+s.dataset.sec)?.scrollIntoView({behavior:'smooth',block:'start'});}
+  if(!e.target.closest('.suggest-item'))sug.classList.remove('show');
+});
+window.addEventListener('hashchange',render);
+clr.onmousedown=e=>e.preventDefault();
+clr.onclick=()=>{input.value='';clr.classList.remove('show');sug.classList.remove('show');clearMarks();ms=[];si=-1;input.focus();};
+$('#prevMatch').onclick=()=>step(-1);$('#nextMatch').onclick=()=>step(1);
+input.oninput=search;
+input.onkeydown=e=>{
+  const d=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;
+  if(d){e.preventDefault();if(marks.length)step(d);else if(ms.length){const n=Math.min(6,ms.length);mark((si+d+n)%n);}}
+  else if(e.key==='Enter'){e.preventDefault();if(marks.length)return step(e.shiftKey?-1:1);const m=ms[si<0?0:si];if(m){go(m[0]);input.value='';clr.classList.remove('show');sug.classList.remove('show');clearMarks();ms=[];input.blur();}}
+  else if(e.key==='Escape')sug.classList.remove('show');
+};
+document.addEventListener('keydown',e=>{
+  if((e.key!=='ArrowLeft'&&e.key!=='ArrowRight')||e.target.closest('input,textarea'))return;
+  const a=$('#sidebarNav .nav-item.active');if(!a)return;const g=a.closest('.nav-group');if(g){e.preventDefault();g.open=e.key==='ArrowRight';}
+});
+$('#randomBtn').onclick=()=>{const a=list().filter(([id])=>id!==cur);go(a[Math.random()*a.length|0][0]);};
+function theme(t){
+  document.documentElement.dataset.theme=t;
+  $('#themeIcon').innerHTML=t==='dark'?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>':'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>';
+  try{localStorage.setItem('hmodwiki-theme',t)}catch(e){}
+}
+$('#themeBtn').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+try{const t=localStorage.getItem('hmodwiki-theme');if(t)theme(t)}catch(e){}
+render();
+</script>
+</body>
+</html>
