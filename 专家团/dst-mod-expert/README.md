@@ -10,6 +10,7 @@ Agent 型专家，专注《饥荒联机版》（DST）模组开发：Lua 代码�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 2.3.1 | 2026-12-17 | **patch：官方图标抽取正确性修复**。`extract_official_icons.py` 修三处：mip 数按尺寸推算（2048 图集多读 10 字节导致整图集噪点，种子袋曾坏在此）、DXT5 解码 numpy 向量化（2048 图集从 7 分钟降到 0.26 秒）、mip 循环终止条件修正（1x1 时曾死循环）。全量重抽 261 图标验证通过。 |
 | 2.3.0 | 2026-12-16 | **minor：官方物品图标抽取能力**。新增 `references/official-item-icons.md` + `scripts/extract_official_icons.py`：从游戏自带 `inventoryimages*.tex` 按 prefab 抽 PNG/WebP + 中英名索引，`--scan <mod目录>` 自动扫代码涉及的官方 prefab（实测 10 mod 命中 261 个、0 失败）；记录 KTEX 垂直翻转、UV 的 V 取反、mip 数据起点、基础图集在 zip 外四个坑，中英名只取 `dst-item-names.md` 第 1 节。SKILL.md 工作流与资源索引已接入。 |
 | 2.2.4 | 2026-12-08 | **patch：落柱/AOE 误拆建筑坑**。`verified-api-calls.md` §65 增熊皮判据变体（CANT 含 structure/ignorewalkableplatforms + CHOP/DIG/HAMMER/MINE ONEOF），`pitfalls.md` 记录宽判据误拆建筑与船平台、必须独立一遍 FindEntities；hcane 6.9.1 无头实测对照证据。 |
 | 2.2.3 | 2026-12-08 | **patch：仓库镜像自动提交闭环**。维护 skill 的固定流程新增「同步仓库镜像并提交」步骤：`python tools/sync_expert_team.py` 默认同步后自动 git 提交（只带专家团/同步脚本/hook/README），`--no-commit` 供 hook 防递归，`--check` 核对落后。 |

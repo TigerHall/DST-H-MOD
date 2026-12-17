@@ -48,28 +48,44 @@ def alpha_tab(a0, a1):
 
 
 def decode_dxt5(data, w, h):
-    out=np.zeros((h, w, 4), dtype=np.int16); idx=0
-    for by in range(0, h, 4):
-        for bx in range(0, w, 4):
-            blk=data[idx:idx+16]; idx += 16
-            if len(blk) < 16: break
-            a0, a1=blk[0], blk[1]
-            ab=int.from_bytes(blk[2:8], 'little')
-            c0=int.from_bytes(blk[8:10], 'little'); c1=int.from_bytes(blk[10:12], 'little')
-            cb=int.from_bytes(blk[12:16], 'little')
-            at=alpha_tab(a0, a1)
-            col=np.empty((4, 3), dtype=np.int16)
-            col[0]=rgb565(c0); col[1]=rgb565(c1)
-            if c0 > c1:
-                col[2]=(2*col[0]+col[1])//3; col[3]=(col[0]+2*col[1])//3
-            else:
-                col[2]=(col[0]+col[1])//2; col[3]=0
-            for p in range(16):
-                py, px=divmod(p, 4)
-                ai=(ab>>(3*p)) & 7; ci=(cb>>(2*p)) & 3
-                y, x=by+py, bx+px
-                if y < h and x < w:
-                    out[y, x, :3]=col[ci]; out[y, x, 3]=at[ai]
+    # numpy 全向量化：2048 图集有 26 万块，纯 Python 逐像素要 7 分钟，向量化只需秒级。
+    # 块布局：16B/块 = a0,a1 + 6B alpha索引 + c0,c1(u16) + 4B color索引
+    nbx, nby = (w+3)//4, (h+3)//4
+    arr = np.frombuffer(data[:nbx*nby*16], dtype=np.uint8).reshape(nby, nbx, 16)
+    a0 = arr[:,:,0].astype(np.int32); a1 = arr[:,:,1].astype(np.int32)
+    ab = arr[:,:,2:8].astype(np.uint64)
+    alphabits = (ab[:,:,0] | ab[:,:,1]<<8 | ab[:,:,2]<<16 |
+                 ab[:,:,3]<<24 | ab[:,:,4]<<32 | ab[:,:,5]<<40)
+    c0 = (arr[:,:,8].astype(np.uint16) | arr[:,:,9].astype(np.uint16)<<8).astype(np.int32)
+    c1 = (arr[:,:,10].astype(np.uint16) | arr[:,:,11].astype(np.uint16)<<8).astype(np.int32)
+    cb = (arr[:,:,12].astype(np.uint32) | arr[:,:,13].astype(np.uint32)<<8 |
+          arr[:,:,14].astype(np.uint32)<<16 | arr[:,:,15].astype(np.uint32)<<24)
+    # alpha 插值表：nby*nbx*8
+    a0b=a0[:,:,None]; a1b=a1[:,:,None]
+    idx8=np.arange(8)[None,None,:]
+    at=np.where(a0b>a1b,
+        ((8-idx8)*a0b+(idx8-1)*a1b)//7,
+        np.where(idx8==0,a0b,np.where(idx8==1,a1b,
+        np.where(idx8<6,((6-idx8)*a0b+(idx8-1)*a1b)//5,
+        np.where(idx8==6,0,255))))).astype(np.int32)
+    # 颜色插值 4 色
+    def c565(v):
+        return np.stack([((v>>11)&0x1f)*255//31, ((v>>5)&0x3f)*255//63, (v&0x1f)*255//31], axis=-1)
+    P0=c565(c0); P1=c565(c1)
+    P2=np.where(c0[:,:,None]>c1[:,:,None],(2*P0+P1)//3,(P0+P1)//2)
+    P3=np.where(c0[:,:,None]>c1[:,:,None],(P0+2*P1)//3,0)
+    pal=np.stack([P0,P1,P2,P3],axis=-2)  # (nby,nbx,4,3)
+    # 16 个像素
+    out=np.zeros((nby*4, nbx*4, 4), dtype=np.int16)
+    for p in range(16):
+        ai=((alphabits>>(np.uint64(3*p)))&np.uint64(7)).astype(np.int32)
+        ci=((cb>>(np.uint32(2*p)))&np.uint32(3)).astype(np.int32)
+        py,px=divmod(p,4)
+        ys=slice(py, nby*4, 4); xs=slice(px, nbx*4, 4)
+        out[ys,xs,3]=np.take_along_axis(at, ai[:,:,None], axis=-1)[:,:,0]
+        cols=np.take_along_axis(pal, ci[:,:,None,None], axis=-2)[:,:,0,:]
+        out[ys,xs,:3]=cols
+    out=out[:h,:w]
     return out[::-1]  # KTEX 垂直翻转
 
 
@@ -99,11 +115,14 @@ class Atlas:
             if not os.path.exists(loose): return None
             d=open(loose,'rb').read()
         w,h,_,size=struct.unpack_from('<HHHI', d, 8)
-        off=8
-        while off+10 <= len(d):
-            mw,mh,_,ms=struct.unpack_from('<HHHI', d, off)
-            if mw==0 or mh==0 or ms==0: break
-            off += 10
+        # mip 记录数必须由尺寸推算，不能只靠 size=0 停：
+        # 2048 图集有 12 条 mip，第 13 条会读进像素数据且三个字段都非 0，
+        # 导致 data_start 多算 10 字节、整张图集解出来全是噪点（seedpouch 曾坏在这）。
+        nmip=0; aw,ah=w,h
+        while aw>1 or ah>1:
+            nmip+=1; aw=max(1,aw//2); ah=max(1,ah//2)
+        nmip+=1  # 最后 1x1 那级
+        off=8+nmip*10
         self.cache[texname]=decode_dxt5(d[off:off+size], w, h)
         return self.cache[texname]
 
