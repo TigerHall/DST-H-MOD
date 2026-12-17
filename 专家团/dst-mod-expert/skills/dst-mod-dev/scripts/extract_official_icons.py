@@ -63,9 +63,9 @@ def decode_dxt5(data, w, h):
     # alpha 插值表：nby*nbx*8
     a0b=a0[:,:,None]; a1b=a1[:,:,None]
     idx8=np.arange(8)[None,None,:]
-    at=np.where(a0b>a1b,
-        ((8-idx8)*a0b+(idx8-1)*a1b)//7,
-        np.where(idx8==0,a0b,np.where(idx8==1,a1b,
+    # ⚠️ 索引 0/1 必须无条件取端点 a0/a1；曾漏掉导致边缘 alpha 错乱=毛刺
+    at=np.where(idx8==0,a0b,np.where(idx8==1,a1b,
+        np.where(a0b>a1b,((8-idx8)*a0b+(idx8-1)*a1b)//7,
         np.where(idx8<6,((6-idx8)*a0b+(idx8-1)*a1b)//5,
         np.where(idx8==6,0,255))))).astype(np.int32)
     # 颜色插值 4 色
