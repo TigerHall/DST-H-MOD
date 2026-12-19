@@ -2994,3 +2994,30 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
 - brain/wander 模块返回 true，类在全局；SetBrain 要传函数不是实例；
   海鱼 aquatic locomotor 在陆地不会 FindWalkableOffset，要改 pathcaps={}。
 - 服务端清 SG 不够，客户端本地 SG 也要清，否则剪影切不回来。
+
+## 库存鱼做展示体必须清 on_landed，否则自我替换成活体鱼/重启扑腾（2026-12-19）
+- 用 `oceanfish_*_inv` 库存版当展示鱼（彩色实心、无剪影），但 inv_common 挂了 `on_landed→OnInventoryLanded`（oceanfish.lua:54-72,568）。展示体带 inventoryitem 物理落地时：可通行→重启 flop_task（落地扑腾）；不可通行→生成活体鱼并 Remove，活体鱼带 LAYER_WIP_BELOW_OCEAN 剪影层 → 又变剪影。
+- 正解：spawn 后 `e:RemoveAllEventCallbacks()` + 取消 `e.flop_task` + `canbepickedup=false`；展示体靠脚本 task + GUID 表管理，无需官方事件回调。
+- 无头 nullrenderer 不渲染，剪影/layer 视觉问题无头测不出——只能验证实体层状态等合约，最终仍需实机截图确认。
+
+## 圈养官方生物：StopTracking 会恢复 persists、SG 状态会改 canbepickedup、海鱼 pathcaps 需改陆地（2026-12-19）
+- birdspawner/butterflyspawner 的 StopTrackingFn 会把 StartTracking 时记录的 `persists==true` 恢复回去 → 展示体 `persists=false` 必须放在 StopTracking 之后最后设置。
+- 官方 SGwobsterland 落地 stunned onenter 会设 `inventoryitem.canbepickedup=true`；FX 标签（playercontroller TARGET/PICKUP_TARGET_EXCLUDE_TAGS）才是防拾取主保证，周期任务补锁字段兜底。
+- SGbird glide 状态 onexit 会 RemoveTag("NOCLICK")/("NOBLOCK")，展示体需周期补回；鸟群 SGbird 自播 flyaway 可包 `e.sg.GoToState` 重定向为 hop 防飞走。
+- 官方海鱼 locomotor.pathcaps={allowocean=true,ignoreLand=true} 使 Wander 走 FindSwimmableOffset（陆地找不到点）→ 陆地鱼塘展示必须 `locomotor.pathcaps=nil` 才能用官方 Wander 游起来。
+- 无头测试把鱼塘放在原点时若原点为海/虚空，带 drownable 的官方生物（carrat 等）会被移除，表现为 display invalid；测试须先找陆地再放物品。
+
+## 自制 build/anim 资源与鱼帧偏移（2026-12-19）
+- `scale_o_matic` 的 fish_idle 动画坐标里鱼在原点上方 ~3.3 单位（矩阵 ty≈-333，动画单位=1/100 世界，负 y=画面上方）；直接拿来当池塘展示会飘在池塘外。要么按组减均值平移居中建新 bank，要么不用它。
+- 官方 medium 鱼 idle_loop/walk_loop 引用 build 的蓝色剪影帧（同符号不同 framenum 帧），OverrideSymbol 无效；改 build 把蓝色帧顶点替换为同符号彩色帧（bbox 最近）并改名 SetBuild 即可就地彩色、保持官方动画/位置。
+- mod 生成的动画 build zip 内贴图条目名必须与 build.bin atlases 字段逐字一致（官方为 atlas-0.tex），否则启动即日志刷 `Material file failed to load: <zip>:<build>'s <atlas>`。
+- Klei strhash（改 bank 名用）：h=0; for c: c=tolower(c); h=int32(c + (h<<6) + (h<<16) - h)（溢出截断 32 位）。build.bin/anim.bin 可解析后原样序列化（roundtrip 字节一致）安全改字段。
+
+## 官方 medium 鱼水下剪影帧与彩色帧不可互换（2026-12-19）
+- `oceanfish_medium_N` build 的 `shoal_*` 符号中，水下 idle/walk/run 引用的 BLUE 帧与离水彩色帧是两套不同姿态（部件朝向/比例不同，不是一一对应），按 bbox/IoU 替换会拼出错位的鱼（花锦鲤等 medium_6/7 最明显）。medium_6/7/8 build 甚至缺 head 23/24 帧（官方静帧实际只用 head8）。
+- 想要中鱼彩色展示时，用官方计重器 `scale_o_matic` 的 `fish_idle`（它引用同一 build 的彩色帧并正确组装：shoal_head 17/3/18、body 18/7、fin 6/11/8），配居中 bank `hh_fish_swim` + `AddOverrideBuild(真实 build)`；本体 hide 掉原符号即可单鱼显示。
+- 用 ktex 采样校验帧颜色时，uv 的 v 映射到贴图行直接用 `y=int(v*h)`（不要 1-v 翻转），否则会把帧采到镜像区域误判彩色/剪影。
+
+## 别 RemoveComponent("playerprox") 来让官方 prefab 常亮（2026-12-19）
+- 官方 fireflies.lua 的 `updatelight` 在 `DoTaskInTime`/playerprox 回调里会访问 `inst.components.playerprox:IsPlayerClose()`；移除 playerprox 后夜晚必崩 `fireflies.lua:126: attempt to index field 'playerprox' (a nil value)`。
+- 正解：保留 playerprox 组件，置空 `onnear/onfar` 并 `Stop()` 其任务，仅让 `IsPlayerClose()` 可调用；再用周期守卫压回常亮状态（取消 `_fadetask/_disableworktask`、Light on/intensity、swarm_loop、workable false、NOCLICK）。

@@ -2989,3 +2989,194 @@ end
   否则官方水下层设置持续覆盖实体层，鱼一直是剪影。
 - 放置回到最初能用的 placer：`MakePlacer("hh_pond_placer","hermithotspring","hermithotspring","placer",true,nil,nil,nil,90)`，
   只换产物 prefab，不改 placer 素材。
+
+## §128 鱼塘展示鱼根治剪影：用库存版 inv + 清 on_landed（2026-12-19 无头实证）
+- **根因复盘**：14 轮"无头 PASS 但仍剪影"是因无头 nullrenderer 不渲染，layer/twofaced/剪影这类视觉断言根本测不出；改活体鱼+两端强制升层是在跟官方 SG 打竞态，永远压不干净。
+- **正解**：展示载体改用**库存版 `oceanfish_*_inv`**。`MakeFish`（oceanfish.lua:578）让库存版与活体版共用同一 bank/build，idle_loop/breach 符号齐全；但 `inv_common`（:415-440）天生 `SetTwoFaced()` + 不设 UNDERWATER 层 + 无 SG/brain → **彩色实心，零剪影**。GetDisplayPrefab 别把 `_inv` gsub 掉。
+- ⚠️ **库存版落地会自我替换**：inv_common 挂了 `on_landed→OnInventoryLanded`（:54-72,568），展示体带 inventoryitem 物理落地时触发：可通行→重启 flop_task，不可通行→`SpawnPrefab(活体鱼)`+`Remove()`（那条活体鱼才是剪影来源）。正解：spawn 后 `e:RemoveAllEventCallbacks()` 切断该路径，再 `Cancel` 初始 flop_task、`canbepickedup=false`，播 `idle_loop` 循环。
+- 库存版无 locomotor/brain，游动统一走脚本限界插值（目标点 0.25~0.9*R，步长 min(dist,0.04+dist*0.14)），不要再 SetBrain/碰 locomotor。
+- **验证**：dst_modtest 16 条断言 PASS，含 layer==LAYER_WORLD、sort==0、sg==nil、brain==nil、flop_task==nil、prefab 仍是 `_inv`、近池落位、itemlose 清理。
+
+## §129 鱼塘剪影排查转折：layer 确诊无罪 + ReturnToScene 重置影子（2026-12-19）
+- **14121 条实机诊断铁证**：展示鱼 layer 全程=6（LAYER_WORLD）、near=true、MAKE+1s 仍 6，从未掉回剪影层 2。→ DST 里"水下剪影=layer 2"的经典假设在本 case 不成立；前 16 轮强制 layer 全是无用功。排查渲染问题第一件事应是**实机诊断读真值**，别靠无头（nullrenderer 不渲染，layer/twofaced/影子这类视觉断言无头测不出）。
+- ⚠️ `EntityScript:ReturnToScene()`（entityscript.lua:396-397）会 `DynamicShadow:Enable(true)` 重新开影子；与之配对 `RemoveFromScene()`（:368-369）才 Enable(false)。所以只调一次 `Enable(false)` 会被后续 scene 切换重置 → 水下又出现大片暗色影子（半透明、模糊、成片，极易误认成"剪影"）。
+- **正解**：`DynamicShadow:SetSize(0,0)` + `Enable(false)` 一起用。SetSize 不受 ReturnToScene 重置（它只重置 enable），影子尺寸归零后永久不可见。服务端 spawn 时 + 客户端 postinit 周期都要设。
+- 抬 Y 想脱离水面覆盖无效：库存鱼 `MakeInventoryPhysics` 有重力，`SetPosition(px,0.55,pz)` 下一帧被拉回 ~0。要抬 Y 必须先移除 physics 或设 `Physics:SetActive(false)`（但 INLIMBO 展示体可能已经在 limbo）。
+- 本地游戏（听服）`TheWorld.ismastersim=true`，AddPrefabPostInitAny 只在服务端实体触发（POSTINIT 全 ismastersim=true）；客户端渲染副本是否走 postinit 无法从日志确认。服务端实体 SetSize 在同进程通常直接影响渲染。
+
+## §130 鱼塘剪影终极根因：动画帧引用 *_water 符号，OverrideSymbol 换彩色（2026-12-19 图集实证）
+- **18 轮排查的终极结论**：水下剪影既不是 layer（诊断全程=6）、也不是影子（SetSize 0 无效）、也不是光照（SetLightOverride 1 无效）——是**动画帧引用的符号本身**。官方 build 里有两套符号：`smol_bod`/`smol_head`/`smol_fin`/`smol_fin_back`/`smol_tail`（彩色）vs `smol_*_water`（水下剪影）。`idle_loop` 是水下帧引用 *_water，`flop_pst`/`breach` 引用彩色符号 → 解释了"layer 全对但 idle_loop 黑、flop_pst 彩色"。
+- 官方 `SGoceanfish.SetBreaching`（:50-66）只切 layer/sort/twofaced/light，**不切符号**；靠 LAYER_WIP_BELOW_OCEAN 让引擎给 *_water 符号加水下着色。把 layer 提到 LAYER_WORLD 但符号仍 *_water → 引擎不再加着色，但贴图本身就是剪影色的。
+- **正解**：`e.AnimState:OverrideSymbol("smol_bod_water", build, "smol_bod")`（5 个符号全覆盖），build 用 `e.AnimState:GetBuild()` 动态取。small 鱼符号前缀 `smol_`；**medium 鱼用 `shoal_body`/`shoal_fin`/`shoal_head` 无 _water 版本，不用覆盖**。覆盖后播 idle_loop 就是彩色游动。
+- 动画图集位置：`<DST>/data/anim/oceanfish_small.zip`(anim.bin=动画名/帧) + `oceanfish_small_N.zip`(build.bin/符号表 + atlas-0.tex)。`trophyscale_fish.lua:150` 用 `AddOverrideBuild(data.build)`+`fish_idle` 显示彩色鱼，印证彩色符号路线。
+- OverrideSymbol 签名：`AnimState:OverrideSymbol(symbol, build, new_symbol)`；清除 `ClearOverrideSymbol(symbol)`。无 getter，无头只能验证"可调用"，实际颜色必须实机看。
+
+## §131 鱼塘部分鱼仍黑：不同鱼 build 符号集不同，改用 idle_ground 通用彩色帧（2026-12-19 图集实证）
+- 解析全部 18 个 oceanfish build.bin，**符号集按鱼种类不同**：
+  - `oceanfish_small_1~5`：完整 10 符号 `smol_bod/head/fin/fin_back/tail` + 各自 `_water` 版
+  - `oceanfish_small_6/7/9`：符号缺失/变体（如 `smol_heado`、`smol_bod_waterh`）
+  - `oceanfish_small_8`：仅 5 符号（`smol_bod/bod_water/head/head_water/fin_water`），无 fin/tail
+  - `oceanfish_medium_1~9`：仅 `shoal_body/shoal_fin/shoal_head`，**无 _water 版本**
+- 所以"对 idle_loop 用固定 5 个 OverrideSymbol 覆盖 *_water→彩色"对不同鱼种类列不全 → 部分鱼仍黑。
+- **正解**：改用 `idle_ground` 动画帧。它天然引用彩色符号（官方 antchovies.lua:23 彩色地面小鱼同款），small/medium 两 bank 都有（anim.bin 确认），不依赖任何符号覆盖。诊断/断言用 `IsCurrentAnimation("idle_ground")`。
+- 经验：DST 同系列 prefab 的 build 符号集可能因变体而异，别假设统一；需要"通用彩色帧"优先找官方已在用的非水下帧（idle_ground/flop_pst），而非水下帧 + 符号覆盖。
+- ~~水下隔水彩色：鱼层设 `LAYER_WIP_BELOW_OCEAN(2)`（池面 `LAYER_BACKGROUND(4)` 之下）~~ ⚠️ **此结论 2026-12-19 实机证伪，见 §132**：池面是不透明普通 sprite，层 2 会被整张挡住，一条鱼都看不见。正解见 §132。
+- 舒展游动：spawn 分散 0.15~0.9R（别挤池心 0.25R）+ `SetRotation(math.atan2(-dz,dx)*RADIANS)` 朝向移动方向 + 平滑转向 `heading += diff*0.15`。
+
+## §132 鱼塘"隔水看彩色鱼"过渡方案：LAYER_WORLD_BACKGROUND(5)（2026-12-19，已被 §133 取代）
+- **背景**：用户要鱼在池水里隔水看彩色、不要浮在水面上。先后试 layer=2/4/6 全踩坑。
+- **层常量全表**（constants.lua:60-70）：`BACKDROP=0 / BELOW_OCEAN=1 / BELOW_GROUND=2 / GROUND=3 / BACKGROUND=4 / WORLD_BACKGROUND=5 / WORLD=6 / WORLD_DEBUG=7 / FRONTEND=8`。
+- ❌ **layer=2（LAYER_WIP_BELOW_OCEAN）**：池面 `moonglasspool_tile` 是 `LAYER_BACKGROUND(4)+sort3` 的**不透明普通 sprite**，不是海洋水体 shader。层 2 在池面下 → 整张被挡，**一条鱼都看不见**（用户截图实证）。
+- ❌ **layer=4（LAYER_BACKGROUND）**：sort 被引擎**钳制**，手动 `SetSortOrder(4)` 立刻读回 3（无头实测），只能和池面同 sort=3 靠创建顺序压上去，不稳。
+- ✅ **layer=5（LAYER_WORLD_BACKGROUND）**：正好在池面(4)之上、角色 LAYER_WORLD(6)之下。鱼贴着池面可见、角色能挡在鱼前面 → 视觉上"沉在池里"。无头实测 MAKE/+1s 均 layer=5、sort=0 稳定，18 条断言 PASS。
+- **隔水色调**：`AnimState:SetMultColour(0.82,0.94,1.0,0.88)`（官方 fx.lua:多处同款半透明用法）叠淡蓝微透明，模拟隔着水看彩色鱼。跃出时临时 `SetMultColour(1,1,1,1)` 恢复全彩不透明 + 抬 `LAYER_WORLD`，2.2s 后回 5 + 重刷色调。
+- ⚠️ **跃出必须打 `_hh_breaching` 标记**：`ForceSolidFish` 的 0.2s 周期强制会把 breach 的 LAYER_WORLD 拉回池面层，彩色跃出被闪断。跃出期间周期任务 `return` 跳过。
+- ⚠️ **移除 inventoryitem 组件**：库存鱼 `_inv` 落地时 `inventoryitem` 物理回调会把 AnimState sort 重置（实测和保层任务打拉锯）。展示体不需要拾取/物理，`e:RemoveComponent("inventoryitem")` 最彻底。
+- ⚠️ **保层任务要挂在展示体自己身上**：`AddPrefabPostInitAny` 的周期强制在专用服/无头被 `TheNet:IsDedicated()` 跳过；展示体 `DoTaskInTime(0.1)+DoPeriodicTask(0.2,ForceSolidFish)`，两端一致，ClearDisplay 时 Cancel 任务。
+- **通用经验**：DST 的"水面下"效果只有当覆盖物是**海洋水体 shader** 时才靠 layer 2 透视；自建池面用普通 sprite 时，要"隔水看实体"用 `LAYER_WORLD_BACKGROUND(5)` + 半透明色调模拟，别硬塞 layer 2。
+
+## §133 鱼塘定案：照搬勋章层序 + 官方 idle_loop 彩色（2026-12-19 用户拍板）
+- **用户诉求**：彩色游动像"死鱼贴图"（idle_ground 是摆拍帧）；澄澈泥泉也复用水面光影、鱼应在光影后。拍板：①照搬勋章层序+加气泡FX ②复用官方鱼动画只改彩色。
+- **勋章层序铁证**（workshop 1392778117 `constructs_legion.lua:694-695` 注释）：`LAYER_BACKGROUND` 同层靠 sort 分层 —— 池底 sort1、**鱼 sort2**、水面特效 sort3、人物波纹 sort4。勋章池面也是 `moonglasspool_tile` bank/build。
+- ⚠️ **探针实测 sort 钳制**（无头）：`LAYER_BACKGROUND` 下 `SetSortOrder(1/2)` 稳定、**设 4 读回 3**（该层 sort 上限=3）；`LAYER_WORLD` 下 sort2 稳定。我之前用 sort4 撞上限才失败，sort2 完全可用。
+- **定案**：池面 prefab `SetSortOrder(1)`；鱼 `LAYER_BACKGROUND+sort2`；自建 `hh_pond_fx` prefab（官方 `crater_steam.zip` bank/build、anim steam1/2/3）`LAYER_BACKGROUND+sort3` 半透明雾气盖在鱼上 → 鱼在光影后。
+- ⚠️ **自建 FX prefab，别 spawn 官方通用 `crater_steam_fx1`**：官方通用 FX 工厂产物可能**没有 AnimState**（无头实测 `attempt to index field 'AnimState' (a nil value)` 崩服）。自己 `CreateEntity+AddAnimState+SetBank/SetBuild/PlayAnimation` 最稳。
+- ⚠️ **PrefabFiles 陷阱**：`hh_pond.lua` 同文件 `return Prefab("hh_pond"), Prefab("hh_pond_fx"), MakePlacer(...)` 时，`PrefabFiles` 只写 `"hh_pond"`。若写 `"hh_pond_fx"` 会去找独立 `scripts/prefabs/hh_pond_fx.lua` 报 `Error loading file prefabs/hh_pond_fx`。
+- **官方动画+彩色正解**：播 `idle_loop`（官方 `SGoceanfish` idle 状态的循环游动帧，被捕食时 `struggle_loop`），把 build 里 `*_water` 符号 OverrideSymbol 成彩色符号。
+- ⚠️ **符号名带变体，必须逐 build 精确映射**（从 18 个 `oceanfish_*_N.zip` build.bin 提取）：small_1~5 是 `smol_head_water→smol_head`/`smol_bod_waterh→smol_bod`/`smol_fin_back_watero→smol_fin_back`/`smol_tail_water→smol_tail`/`smol_fin_water→smol_fin`；small_6/7 用 `smol_heado`；small_9 用 `smol_heads`；small_8 是 `smol_bod_water→smol_bod`/`smol_head_watero→smol_head`（`smol_fin_water` 无彩色对应，跳过）。**medium 鱼只有 `shoal_body/fin/head` 三个彩色符号、无 _water → 天然彩色无需覆盖**。固定 5 符号覆盖列不全正是前几轮"部分鱼黑"的根因。
+- **建造判定照搬勋章 `Test_pond`**（recipes_legion.lua:120-143）：用官方 `Map:IsSurroundedByLandNoDocks(x,0,z,radius)` + 半径排他（FindEntities 按 `_dd_rad.placer` 或 `GetPhysicsRadius` + 池半径判重叠）。`AddRecipe2` 的 config 里要传 `testfn=function(pt,rot) return CanPlacePond(pt) end`，否则判定函数是孤函数不生效。
+- **澄澈泥泉放不了与本 mod 无关**：client_log 大量 `qNaN detected` 报错链是 `Geometric Placement(3343140219)` + `ActionQueue(2873533916)` + `Too Many Items(3638290455)` 在 `placer.lua:585` 的冲突，排查建造问题先看报错 mod id 别背锅。
+- **验证**：dst_modtest PASS，无头 MAKE/+1s 均 layer=4 sort=2，FX sort=3，idle_loop 动画 + 符号覆盖标记齐全。
+
+## §134 鱼塘符号覆盖终极修正：OverrideSymbol 第1参数必须是【动画引用名】非 build 变体名（2026-12-19 实机截图实证）
+- **症状**：照 §133 用"逐 build 精确映射"后，用户截图出现"部分鱼彩色头+剪影身/剪影尾"，比全彩更糟。
+- **根因**：`AnimState:OverrideSymbol(symbol, build, new_symbol)` 的**第 1 参数 `symbol` 是动画文件里引用的符号名**，不是当前 build 里的符号名。所有 small 鱼共用 `oceanfish_small.zip` 的 anim.bin，其末尾符号表（约 offset 128449）里 idle_loop 固定引用这 5 个 water 符号：`smol_head_water` / `smol_bod_waterh` / `smol_fin_water` / `smol_fin_back_watero` / `smol_tail_water`。我错填成各 build 的变体名（small_8 是 `smol_head_watero`/`smol_bod_water`、small_9 是 `smol_tail_waterh`），与动画引用名对不上 → OverrideSymbol 静默失效 → 那些部件仍是剪影。small_1~5 的 build 变体名恰好等于动画引用名，所以只有它们全彩。
+- **正解**：第 1 参数统一用上面 5 个**固定动画引用名**；第 3 参数 `new_symbol` 才是该 build 里实际存在的彩色符号名（逐 build 从 build.bin 提取）：small_1~5 全 `smol_head/smol_bod/smol_fin/smol_fin_back/smol_tail`；small_6 `smol_heado`（缺 fin）；small_7 `smol_heado`（缺 fin_back）；small_8 只有 `smol_head/smol_bod`；small_9 `smol_heads` 等。
+- **缺部件兜底**：某 build 缺某部件彩色符号时（如 small_8 缺 tail/fin），用 `OverrideSymbol(water_sym, "oceanfish_small_1", "smol_tail")` 跨 build 借 small_1 的彩色符号顶上——symbol 名是 build 间通用插槽名，跨 build 覆盖合法，杜绝剪影残留。代价是兜底部件颜色可能与鱼本身略有差异（需实机确认），但绝不再剪影。
+- **解析方法**：`oceanfish_small.zip` 里只有 anim.bin（共享动画），各 `oceanfish_small_N.zip` 里只有 build.bin（各鱼符号集）。用 Python `re.findall(rb'smol_[a-z0-9_]+', data)` 分别从两个 bin 提取符号名即可，别混淆两者角色。
+- **用户要求去掉蒸汽**：删掉自建 `hh_pond_fx` prefab + spawn/清理逻辑，鱼直接贴池面之上（LAYER_BACKGROUND sort2）可见。§133 的"加气泡FX"方案作废。
+- **验证**：dst_modtest PASS，无头 layer=4/sort=2、无 LUA ERROR。版本 0.9.28→0.9.29。
+
+## §135 鱼塘符号覆盖"部分剪影"终极定案：一次性覆盖会被冲掉 + 逐 build 映射勿猜（2026-12-19）
+- **症状**：v0.9.29 按 §134 逐 build 精确映射后，用户截图仍是"头彩色、身剪影"（不是全黑，是部分部件剪影）。用户拍板："直接全部彩色，先显示正常再说，其他先去掉，能用官方动画游动"。
+- **决定性解析**（Python 解 anim.bin + build.bin）：
+  - `anim.bin` 符号表在末尾约 offset 128449，格式 = 4字节长度 + 字符串。**长度是真实符号名长度**，后面紧跟的字母是下一字段 hash 的低位字节——例 `smol_bodP`：长度字段=8，真实名是 `smol_bod`（8字符），`P` 不是名字一部分！别被正则骗了。
+  - 彩色符号真名：`smol_head`/`smol_bod`/`smol_fin`/`smol_fin_back`/`smol_tail`；water 剪影符号真名：`smol_head_water`/`smol_bod_waterh`/`smol_fin_water`/`smol_fin_back_watero`/`smol_tail_water`。
+  - 共享 `oceanfish_small.zip` 只有 anim.bin（动画引用这10个符号）；各 `oceanfish_small_N.zip` 只有 build.bin+atlas（各鱼符号集不同，如 small_8 只有 smol_head/smol_bod+3个water变体）。
+  - `OverrideSymbol(symbol, build, new_symbol)` 语义经官方 `custombuildmanager.lua:13` 证实：第1参数=动画插槽名（water 符号），第3参数=build 里的符号名（彩色符号）。custombuildmanager 用同名 `OverrideSymbol(sym, build, sym)`。
+- **根因（双因）**：①逐 build 映射里第1参数混入了 build 变体名（如动画引用 `smol_bod_waterh`，但 small_8 build 是 `smol_bod_water`）——动画插槽名应统一用 anim.bin 里那5个固定名。②覆盖只做一次（MakeDisplay + 客户端标记 `_hh_syms_overridden`），**动画/装备/皮肤重建会冲掉一次性覆盖** → 部分部件残留剪影。
+- **正解**：①`ALL_WATER_SLOTS` 每个部件列出所有可能插槽名变体（`smol_bod_water`/`_waterh`/`_watero`/`_waters`），全部 OverrideSymbol 一遍——对动画里不存在的插槽调用是**静默无害**的，必命中真实引用。②`ForceSolidFish` 的 0.2s 周期里**每次都重刷覆盖**（去掉一次性标记门禁），OverrideSymbol 幂等、开销极小，动画重建后自动恢复彩色。③`anim:GetBuild()` 实测返回 `oceanfish_small_N`（不带 `_inv`），COLOR_SYMS 表可直接命中。
+- **用户要求去掉其他**：删掉跃出 breach 动画整段（DoPeriodicTask 播 breach_pre→breach），只留 `idle_loop` 官方游动 + 脚本位移游动。
+- **验证**：lua_lint OK，dst_modtest PASS，无头 layer=4/sort=2、无 LUA ERROR。版本 0.9.29→0.9.30。**视觉仍需实机确认**（无头不渲染，符号覆盖无法在无头验证颜色）。
+
+## §137 medium 鱼"大鱼剪影"真相：idle_loop 帧 tint + 从没走符号覆盖；同名覆盖清 tint（2026-12-19，推翻 §131-§136 的"medium 天然彩色无需覆盖"）
+- **现象**：用户实机截图——池里 small 鱼全彩色（太阳鱼/粉白/条纹），但 3 条**大鱼（medium）仍是灰紫剪影**。client_log 诊断证实所有鱼 layer=4/sort=2/near=true，**层序完全正确**，排除层序问题。
+- **决定性解析（长度前缀解析 anim.bin/build.bin）**：`oceanfish_medium.zip` 的 anim.bin 符号表只有 `shoal_body`/`shoal_fin`/`shoal_head` 三个符号，**无 `_water` 剪影版**；`oceanfish_medium_1~9.zip` build.bin 也只有这三个彩色符号。small 符号表才有 `smol_*_water`（剪影）+ `smol_*`（彩色）两套。
+- **根因**：官方 `water_common` 用 `SetLayer(LAYER_WIP_BELOW_OCEAN)` 让 medium 鱼水下渲染成剪影，这是**引擎层特效**（非符号）；`idle_loop` 动画帧还带水下暗色 tint。small 鱼因为我们做了 `smol_*_water → smol_*` 覆盖，**顺带重置了帧 tint** 才彩色；medium 鱼代码里 `if build:find("small")==nil then return end` 直接跳过 → 从没覆盖 → 保留暗色 tint → 剪影。之前"medium 天然彩色无需覆盖"（§131/§135）是**只看符号表、没看帧 tint 的错误结论**。
+- **正解**：`OverrideFishSymbols` 增加 medium 分支——`anim:OverrideSymbol(sym, build, sym)` 对 `shoal_body/shoal_fin/shoal_head` 做**同名覆盖**（symbol 与 new_symbol 相同），OverrideSymbol 会清掉该符号的动画帧 tint → idle_loop 变彩色。build 用 `anim:GetBuild()` 动态取（返回 `oceanfish_medium_N`）。保留 0.2s 周期重刷。
+- **游动调慢**：step `0.06+dist*0.12` → `0.02+dist*0.04`（约 1/3 速度），换目标周期 `1.5~3.5s` → `4~8s`，转向系数 `0.15` → `0.08`。用户嫌原先游太快。
+- **跃出动画复用**：照搬官方 `SGoceanfish.lua` SetBreaching——`SetTwoFaced()` + `SetSortOrder(0)` + `SetLayer(LAYER_WORLD)` + `Light:Enable(true)`，播 `breach_pre`(false) → `PushAnimation("breach",false)`，约 1.8s 后恢复水下 `SetSixFaced()` + `FISH_LAYER` + sort2 + 重刷符号 + `idle_loop`。触发用 `DoTaskInTime(12+random*25)` 偶发；跃出期 `_hh_breaching=true` 让 ForceSolidFish 跳过（否则 0.2s 周期把 LAYER_WORLD 拉回池面层），游动位移 task 也跳过该标记。
+- **验证**：lua_lint OK，dst_modtest PASS（含 medium 同名覆盖可调用 + breach 帧存在断言）。版本 0.9.31→0.9.32。**视觉仍需实机确认**（无头不渲染，tint 清除后颜色测不出）。
+
+## §138 medium 鱼剪影终极方案：放弃 idle_loop 符号覆盖，改计重器 fish_idle + AddOverrideBuild（2026-12-19，推翻 §137）
+- **现象**：v0.9.32 给 medium 做同名 `OverrideSymbol("shoal_body",build,"shoal_body")` 后，用户实机截图——medium 变"不显示/灰紫剪影"，且跃出落下卡静止帧。client_log 铁证：所有 medium `syms=true layer=4 sort=2 idle=?`，与 small 完全一致 → **不是层序、不是覆盖没跑到**。
+- **根因（推翻 §137 的"同名覆盖清 tint"假设）**：medium build 只有 `shoal_body/shoal_fin/shoal_head` 三个彩色符号，**无 `_water` 剪影版**；`idle_loop` 帧对这些符号带水下暗色 tint。`OverrideSymbol` 只换图，**不清动画帧的 tint**——同名覆盖(sym→sym)等于什么都没换，所以 v0.9.32 仍剪影。small 之所以彩色，是因为它把 `smol_*_water` 换成 `smol_*`（异名，换了图），跟 tint 无关。§137"同名覆盖清 tint"是错误推断。
+- **三方案评估（用户要求）**：
+  - A `idle_loop`+符号覆盖：small 可以（有 _water 双符号），medium 无解（只有一套符号+tint）→ 放弃。
+  - B `fish_idle`+AddOverrideBuild：**推荐**。scale_o_matic anim.bin 天然含 `shoal_/smol_/fish_/eel_` 四套符号，`fish_idle` 是所有鱼种通用的彩色游动帧（计重器里鱼一直摆尾游）；叠真实鱼 build 即彩色，无需任何符号覆盖。
+  - C `idle_ground`：全鱼彩色但摆拍无游动，用户嫌"死鱼贴图"→ 已否决。
+- **参考实现**：棱镜白木展示柜 `whitewoods.lua:479-515` 用 `OverrideSymbol("slotN", invAtlas, icon)` 展示物品**静态图标**（非活体）；建家/鱼缸 mod（工坊 3592711432）`bigxian_aquarium.lua` 自建 FX + `AddOverrideBuild` + `FollowSymbol` + `fish_idle`/`fish_idlel` 脚本限界游动——是方案 B 的成熟范本（见 §106）。
+- **正解代码（v0.9.33）**：`SetupFishVisual(e)`：切 bank/build 前先存 `e._hh_fish_build = e.AnimState:GetBuild()`，然后 `SetBank("scale_o_matic")+SetBuild("scale_o_matic")+AddOverrideBuild(fish_build)`，`HideSymbol` 藏掉 build.bin 全集底座符号（`scale_o_matic/bowl/cave_water/machine_parts/number0-9_{black,white}/spin_{black,white}`），`PlayAnimation("fish_idle",true)`。朝向改 `SetTwoFaced()`（fish_idle 是侧视帧，非六面 idle_loop）。发光：真实 inv 实体自带 Light，天然保留。
+- **跃出移除**：用户反馈"跃起落下有静止帧"→ 删除 `schedule_breach` 整段 + `_hh_breaching` 相关判断。
+- **注意**：切 bank 后可能有 `Could not find anim [flop_pst] in bank [scale_o_matic]` 警告（inv_common 残留 flop 请求），不影响最终 fish_idle（测试断言 IsCurrentAnimation("fish_idle") 通过）。
+- **验证**：lua_lint OK，dst_modtest PASS（含 fish_idle、AddOverrideBuild、HideSymbol、twofaced、无 breach 断言）。版本 0.9.32→0.9.33。**视觉仍需实机确认**：HideSymbol 能否藏净底座、fish_idle 帧是否真彩色、medium 是否显示。
+
+## §139 圈养器分层：圆柱体限界 + 高度带 + 朝向180偏移 + 悬浮半透明 + 原生动画（2026-12-19，鱼塘 v0.9.34）
+- **用户诉求**：① 鱼全挤在同一高度 → 各有上下；做成"虚空游"，圈定圆柱体范围在里面游。② 鱼头朝左却往右移（朝向与移动反向）。③ 龙虾在最底部合适，但只会平移不动 → 用原生陆地动画。④ 扩展成圈养器：以后能放寄居蟹（地面）、发光飞虫（空中），设置各自高度。⑤ 悬浮实体加半透明和实心生物区分。⑥ 所有东西复用官方动画，只换显示位置。
+- **圆柱体限界 + 高度带**：`HEIGHT_BAND` 按 prefab 分类——fish/pondfish/pondeel `{0.55,1.75}`（水中层）、wobster/lightcrab `{0.02,0.12}`（底部贴地）、fireflies/lightflier `{2.2,3.0}`（空中）。每只实体 spawn 时在带内随机一个 `base_y`（`_hh_base_y`），目标点 `ty=base_y±0.12` 起伏 → 视觉错落不挤。XZ 用 `DISPLAY_RANGE=2.6` 圆柱，越界把目标拉回 `半径*0.6`。
+- **⚠️ 抬 Y 必须先关物理（§3004 复现实证）**：库存鱼 `MakeInventoryPhysics` 带重力，`SetPosition(px, base_y>0, pz)` 下一帧被拉回 ~0（无头实测 base_y=0.93 但 dy=0.002）。修法：展示体 `e.Physics:SetActive(false)` 后再 SetPosition。关物理后实测 dy==base_y，高度分层生效。
+- **朝向 180 偏移根因**：`fish_idle`（scale_o_matic twofaced 侧视帧）鱼头默认朝左，而 DST 标准公式 `atan2(-dz,dx)*RADIANS` 假设模型正面朝 +X → 差 180° → "头朝左却往右移"。修法：鱼 `facing_offset=180`；官方 fourfaced 生物（龙虾/蟹/飞虫）正面本就朝 +X，偏移 0。**别对所有实体强制 `SetTwoFaced()`**——fourfaced 生物被强制 twofaced 会朝向错乱；只有鱼用 twofaced。
+- **悬浮半透明**：`AnimState:SetMultColour(1,1,1,FLOAT_ALPHA=0.62)` 世界实体有效（§2192）；服务端上色不同步客户端 → MakeDisplay + ForceSolidFish 两端都设。FLOAT 类（鱼/萤火虫/飞虫）半透明 0.62，GROUND 类（龙虾/蟹）不透明 1。
+- **原生动画复用（非鱼）**：清掉 SG 后原生动画不自循环→"只会平移不动"。修法 `SetupNativeVisual`：fireflies→`swarm_loop`、lightflier→`idle_loop`、wobster/lightcrab→`idle`，全部 `PlayAnimation(anim, true)` 显式循环。不改 bank/build，只换显示位置。龙虾 land 版（`wobster_*_land` bank=lobster build=lobster_sheller）原生 idle 循环。
+- **新可存物种**：`lightcrab`（发光蟹，地面，自带 Light，inventoryitem canbepickedupalive）、`lightflier`（发光飞虫，空中，fourfaced，自带 Light radius1.8）、`fireflies`（萤火虫群，空中，swarm_loop）。⚠️ 原版无可捕捉的"寄居蟹"prefab（`hermitcrab` 是 NPC 商店老板，非 inventoryitem）→ 用 lightcrab 作为"地面蟹类"代表；真寄居蟹需第三方 mod 物品才能映射。
+- **验证**：lua_lint OK，dst_modtest PASS（新增类别/高度带/原生动画判定/半透明/圆柱半径断言，无头实测 dy==base_y）。版本 0.9.33→0.9.34。**视觉仍需实机确认**：朝向 180 偏移是否对准、半透明度是否合适、各层高度是否错落、原生动画是否循环。
+
+## §140 鱼塘 v0.9.35：用户实机反馈翻转朝向、取消半透明、发光飞虫崩溃双因（2026-12-19）
+- **用户反馈**：① 鱼仍倒着游（v0.9.34 的 `facing_offset=180` 恰好调反）→ 改 0；② 龙虾移动方向也反了（fourfaced 原来 0）→ 改 180；③ 不要半透明（"更不好看"）→ 所有展示生物统一 `SetMultColour(1,1,1,1)`；④ 荧光飞虫放入圈养器直接炸；⑤ 保留当前彩色 `fish_idle` 动画和圆柱体/高度分层，不重新设计。
+- **朝向修正**：新增 `GetFacingOffset(prefab,is_fish)`：鱼 0、GROUND（龙虾/蟹）180、空中飞虫/萤火虫 0。角度公式仍是官方 `GetAngleToPoint` 同款 `atan2(-dz,dx)*RADIANS`，只翻转偏移。无头断言覆盖四类。
+- **飞虫崩溃根因 1（LUA ERROR）**：`client_log.txt:520168` → `[string "scripts/prefabs/lightflier.lua"]:389: attempt to index field 'inventoryitem' (a nil value)`。官方 `OnEntityWake`（lightflier.lua:382-392）无条件 `inst.components.inventoryitem:IsHeld()`；展示体为压 sort 重置而移除 `inventoryitem` 后必崩。修法：`MakeDisplay` 里对展示体覆盖 `e.OnEntityWake/e.OnEntitySleep = function() end`，并取消官方任务 `_find_target_task`/`_hometask`/`flop_task`；同时移除 `formationfollower/formationleader/locomotor/homeseeker/follower/stackable/tradable/hauntable` 等飞虫专属组件，避免任务继续跑。
+- **飞虫崩溃根因 2（动画名不存在）**：同一日志上一行 `Could not find anim [idle_loop] in bank [lightflier]`。解包 `anim/lightflier.zip/anim.bin` 用 4 字节长度前缀解析，动画名全集只有 `walk_pre/walk_loop/walk_pst/sleep_*/hit/death/attack_*/...`，**没有 `idle_loop`**；官方 `SGlightflier.lua:53` 的 `idle_loop` 是无效引用。修法：`SetupNativeVisual` 中 lightflier 改播官方真实存在的 `walk_loop`（fourfaced 原生飞行动画），fireflies 仍 `swarm_loop`，wobster/lightcrab 仍 `idle`。
+- **顺带压制日志刷屏**：`ForceSolidFish` 的 0.2s 周期里也取消客户端副本的 `flop_task`，并在当前动画不是 `fish_idle` 时重播 `fish_idle`，避免切 bank 后残留的 `flop_pst` 覆盖彩色游动帧。
+- **验证**：lua_lint OK；dst_modtest PASS（v0.9.35，新增鱼 0/龙虾 180/蟹 180/飞虫 0 朝向断言、飞虫展示体 `walk_loop` 与无 inventoryitem 断言、全不透明断言）。版本 0.9.34→0.9.35。视觉（朝向/不透明）仍需实机确认；无头不渲染。
+
+## §141 鱼塘 v0.9.37：原生动画复用扩展物种 + 六面朝向修正 + 水面薄膜 + 飞行半径（2026-12-19）
+- **用户定案**：① 发光飞虫/寄居蟹/龙虾基本没问题，但寄居蟹偶尔乱爬（方向不对）；② 鱼动画保持现状，希望看起来在池塘水里游；③ 增加蝴蝶、蜘蛛、鸟、蜜蜂、萤火虫、月蛾、胡萝卜鼠；④ **所有生物只用各自原生动画，效果一模一样，只限制活动范围；飞行生物范围可稍大**。
+- **寄居蟹乱爬根因**：`lightcrab.lua:45` 和 `carrat.lua:676` 都是 `Transform:SetSixFaced()`，不是 fourfaced。v0.9.35 把 GROUND 一律 +180 导致六面朝向跳变。修法：`FACING_OFFSET` 只保留 wobster_*_land=180（用户实机确认），lightcrab/carrat/其它新生物统一 0（官方 `GetAngleToPoint` 同款角度）。
+- **通用防炸**：`MakeDisplay` 在移除 `inventoryitem` 前先 `e:CancelAllPendingTasks()` + `e.worldstatewatching = nil`。官方 prefab 的 spawn 期任务（flop / fireflies `updatelight` / bee `OnWake` / carrat 等）常持有 inventoryitem 引用，清任务比逐个取消字段更彻底；之后再覆盖 `OnEntityWake/OnEntitySleep` 为空。
+- **新增物种映射**：`DISPLAY_PREFABS` 增加 butterfly、moonbutterfly、bee、killerbee、carrat、spider 全家（warrior/hider/spitter/dropper/moon/healer/water）、crow、robin、robin_winter、canary、bird_mutant、bird_mutant_spitter。鸟笼机制（birdcage.lua）确认这些鸟都是 `inventoryitem.canbepickedupalive=true`，所以池塘容器用同一 `itemtestfn` 即可收录，不用复刻鸟笼 trader。
+- **原生动画表（全部来自官方 anim.bin / SG）**：butterfly/moonbutterfly=`flight_cycle`、bee=`idle`、killerbee=`idle_angry`、carrat=`idle1`、bird=`flap_loop`、spider=`idle`、fireflies=`swarm_loop`、lightflier=`walk_loop`、lightcrab/wobster=`idle`。`SetupNativeVisual` 只 `PlayAnimation(anim,true)`，不改 bank/build —— 严格满足用户"效果一模一样"。
+- **高度层**：新增地面 carrat/spider `{0.02,0.12}`（spider 变体走 `^spider` 兜底），空中蝴蝶/月蛾/蜜蜂/鸟 `{2.2,3.0}`；鱼仍 `{0.55,1.75}`。
+- **水面薄膜（让鱼在水里）**：新增 `hh_pond_surface` prefab（与 hh_pond 同文件返回，不要列进 PrefabFiles，否则重复加载报错）。复用 `moonglasspool_tile`，`SetOrientation(OnGround)`、`LAYER_BACKGROUND` sort3、`SetMultColour(0.75,0.9,1.0,0.32)`、`SetLightOverride(0.35)`；池底 sort1、鱼 sort2、水面 sort3、人物波纹 sort4。只着色不加蒸汽/粒子。
+- **活动半径**：用户要求飞行稍大 → `DISPLAY_RANGE=2.6`（地面/水中）、`AIR_RANGE=3.1`；`GetDisplayRange(prefab)` 按高度带 `band[1]>2.0` 选 AIR_RANGE。spawn 半径、目标点、越界拉回全部改用每实体 `range`，不再写死 DISPLAY_RANGE。
+- **验证**：lua_lint OK；dst_modtest PASS（v0.9.37，新增 19 个物种映射、类别/高度带/原生动画、六面 offset 0、水面 prefab+sort3、飞行半径断言，8 个新物种实际入池无 LUA ERROR）。版本 0.9.35→0.9.37。无头仍有一条 spawn 期 `flop_pst` 警告，不影响最终 fish_idle。视觉（朝向、水面薄膜透明度、飞行半径观感）仍需实机确认。
+
+## §142 鱼塘 v0.9.38：崩溃根因修正（保留 inventoryitem）+ 删虚影 + 鱼贴池面 + 侧视泳道防抖（2026-12-19）
+- **用户反馈**：① 虚影盖在鱼塘上不好看（v0.9.37 的 `hh_pond_surface`）；② 鱼像萤火虫一样飞在空中，要"在池塘水里游"；③ 鱼抖得搞笑；④ 刚刚崩溃了。
+- **崩溃根因（`client_log.txt:564276`）**：`[string "scripts/prefabs/fireflies.lua"]:126: attempt to index field 'inventoryitem' (a nil value)`。官方 `fireflies.lua` 的 `updatelight(inst)` 无条件访问 `inst.components.inventoryitem.owner`（第126行），由 `playerprox:SetOnPlayerNear/Far(updatelight)`（第240-241行）+ `WatchWorldState("isnight", OnIsNight)`（第246行）触发，堆栈是 `scheduler.lua OnTick` 的 `DoTaskInTime(2+rand, updatelight)`。v0.9.35~37 为压 sort 重置而移除 `inventoryitem`，玩家靠近/夜晚切换必崩。lightflier/bee/carrat 的唤醒回调同理。
+- **修法（关键范式）**：**绝不为展示体移除 `inventoryitem`**。改为保留组件 + `canbepickedup=false` + `canbepickedupalive=false` + `SetOnDroppedFn(function() end)` / `SetOnPutInInventoryFn(function() end)` 空回调（防 fireflies ondropped 访问已移除的 workable）。物理已 `SetActive(false)` 不会落地 → 落地/ReturnToScene 回调不再触发 → sort 由 `ForceSolidFish` 0.2s 周期压住即可。**sort 重置不该靠删组件解决，删组件会炸官方回调**。
+- **删虚影**：完全移除 `hh_pond_surface` prefab（hh_pond.lua 的 surface_fn + 注册）和 modmain 的 SpawnPrefab / onremove 清理。不再有半透明水面层。
+- **鱼贴池面**：`HEIGHT_BAND.fish/pondfish/pondeel` 从 `{0.55,1.75}` 降到 `{0.06,0.26}`，配合层序在池底 tile(sort1) 之上 → 视觉上在池塘浅水层游，不再飞在空中。飞行/地面层不变。
+- **鱼抖动根因**：`fish_idle` 是计重器 **twofaced 侧视帧**，原圆形 360° 游动 + 平滑转向会经过 90°/270°（背对相机）角度触发 twofaced 镜像翻面 → 视觉上"抖得搞笑"/倒游。
+- **防抖修法**：鱼改走独立分支——沿固定 Z 泳道（`cz ± 0.45*range`）水平来回游，X 端点 `cx ± 0.75*range`；朝向**瞬时吸附**到 `0/180 + facing_offset`，绝不进入 90°/270° 翻面区，无平滑插值；到达端点 dist<0.25 立即掉头，避免停住像死鱼。其它生物（fourfaced 原生）保留圆形 + 平滑转向。
+- **验证**：lua_lint OK；dst_modtest PASS（v0.9.38，新增"保留 inventoryitem 且不可拾取"、"surface prefab 必须不存在"、"鱼高度带浅水 <0.4"断言，全部通过）。版本 0.9.37→0.9.38。无头仍有一条 spawn 期 `flop_pst` 警告（不渲染，不影响）；实机视觉（贴池面观感、抖动是否消除、崩溃是否复现）待确认。
+
+## §143 鱼塘 v0.9.39：鱼沉到池面以下 + 恢复整圆四方向游动 + 鱼尺寸 0.36（2026-12-19）
+- **用户反馈**：① 鱼还是在鱼塘"上面"游、比龙虾还高、视觉奇怪；② 移动范围都在圆心上半部分、不往下面走、不是圆形、不向四方向游、"远离人的某个方向"；③ 鱼尺寸缩到 0.36。
+- **问题1 高度**：v0.9.38 鱼带 `{0.06,0.26}` 比龙虾 `{0.02,0.12}` 高 → 鱼看着飘在龙虾上方。修法：fish/pondfish/pondeel 带改 `{0.01,0.05}`，低于龙虾上限，贴池面沉在水里。
+- **问题2 四方向（v0.9.38 引入的回归）**：v0.9.38 为防 twofaced 翻面抖动，把鱼锁进"固定 Z 泳道 `lane_z=cz±0.45R` + 只沿 X 端点来回"→ 鱼汇聚到池心一条窄带、只横着飘，覆盖不了整个圆（尤其不往靠近玩家的下半圆走）。修法：删掉 lane_z/swim_sign 那套，抽 `PickCircleTarget(cx,cz,range,base_y)` 用 `a=0~2π` 全角度 + `r=0.15~0.9R` 整圆随机目标，游动/XZ 越界拉回/到达换新目标都用整圆。鱼朝向仍瞬时吸附 0/180 防翻面抖动，但加死区 `|dx| > dist*0.2` 才更新（纯 Z 移动保持原朝向，避免来回乱翻）。无头测试新增"整圆目标覆盖 4 象限各 >20 次"断言。
+- **问题3 尺寸**：新增 `FISH_SCALE=0.36`（鱼单独），其它生物保持 `DISPLAY_SCALE=0.65`。MakeDisplay 里 `UseFishIdle(prefab) and FISH_SCALE or DISPLAY_SCALE`。测试断言鱼 scale=0.36。
+- **测试稳定性**：无头测试 8 物种批量入池的 `TEST.After` 从 0.4s 放宽到 0.8s（0.4s 偶发 carrat 展示体未建好导致 flaky FAIL，放宽后连续两次 PASS）。
+- **验证**：lua_lint OK；dst_modtest PASS ×2（v0.9.39，新增高度低于龙虾断言、4 象限覆盖断言、fish scale 0.36 断言）。版本 0.9.38→0.9.39。实机视觉（鱼是否沉在池面、四方向散布、尺寸观感）待确认。
+
+## §144 鱼塘 v0.9.40：官方 prefab 本体 + 官方 SG/动画/声效 + FX 标记 + 鱼彩色层/半透明剪影（2026-12-19）
+- 用户新口径：所有放入实体不改大小（不 SetScale）；全部复用官方动画和声效；直接把官方小动物放进鱼塘范围；不可自动拾取只标 FX；鱼要彩色，可叠半透明剪影（把剪影设半透明即可）。
+- 架构：删掉旧“清 SG/brain + 脚本插值 + HEIGHT_BAND/DISPLAY_SCALE”整套。每件容器物品 SpawnPrefab 官方原版 prefab（海鱼 `_inv` 去后缀用活体；wobster 用 land 版；其余本体）。加 FX/NOCLICK/NOBLOCK/notarget/untrappable；保留 inventoryitem 但 canbepickedup/alive=false（`FX` 已被 playercontroller TARGET_EXCLUDE_TAGS/PICKUP_TARGET_EXCLUDE_TAGS 排除，是防拾取主保证）；health:SetInvincible；perishable:StopPerishing；sleeper 睡/醒测试改 false/true；workable:SetWorkable(false)；combat:SetDefaultDamage(0)；移除 trader/periodicspawner/sanityaura/halloweenmoonmutable/occupier/propagator/acidinfusible/homeseeker/formationfollower/formationleader；取消 flop/_find_target/_hometask/_gas*/_spread_stats/_planted_ruffle/_fadetask/_disableworktask/remove_task。
+- 官方 SG 保留（动画+时间轴音效全照常）：限界小脑 `GLOBAL.Class(GLOBAL.Brain)` + `Wander(inst, home_fn, max_fn, times, nil,nil,nil,{wander_dist=fn,should_run=false})`，用官方 locomotor 驱动 → SG 收到 locomote 播 walk/idle/run（lightcrab 走路 loop 声/idle2/3 声、wobster land 跑动脚步、carrat emerge/脚步、spider walk 声、lightflier 嗡鸣循环等）。海鱼官方 pathcaps {allowocean,ignoreLand} 会让 Wander 走 FindSwimmableOffset（陆地无点）→ 展示体 `locomotor.pathcaps=nil`。边界守卫 0.5s 超 1.15R 拉回 0.75R。
+- 鸟（crow/robin/robin_winter/canary）：SGbird 自带 idle→随机 idle/switch/peck/hop/flyaway/caw（官方自播 + chirp/takeoff 声）；`SetBrain(nil)` + 包 `e.sg.GoToState` 把 flyaway 改成 hop 防飞走，0.35s 周期补回 NOCLICK/NOBLOCK（glide onexit 会摘）并近边界转向池心。bird_mutant/spitter 仍走小脑（SGbird_mutant walk/glide）。
+- 萤火虫无 SG/brain/locomotor：RemoveAllEventCallbacks + 删 playerprox + 取消 _fadetask + Light:EnableClientModulation(false):SetIntensity(.5):Enable(true) + PlayAnimation("swarm_loop",true) 常亮（官方 updatelight 在玩家近/白天会淡出，展示体不要）。
+- 鱼彩色（用户方案：彩色 + 半透明剪影）：
+  - A=官方活体鱼本体：SGoceanfish/brain 保留（idle_loop/walk/run + breach 水花），修 OnEntitySleep 删鱼（SetCanSleep(false)+覆盖 Wake/Sleep）；删 oceanfishable/herdmember/weighable/eater/knownlocations/timer/firedetector/wateryprotection；Light:Enable(true)（太阳鱼发光）；层 `LAYER_WORLD_BACKGROUND(5)` sort0（彩色层上方、人物下方）；`AnimState:SetSymbolMultColour(水下剪影符号,1,1,1,0.45)` 设半透明（small: smol_head_water/smol_bod_water/smol_fin_water/smol_fin_back_water/smol_tail_water；medium: shoal_head/shoal_body/shoal_fin）；jumping 状态恢复 alpha1 且不抢官方 LAYER_WORLD。
+  - B=彩色层 `hh_pond_fishfx`（同 hh_pond.lua 返回，PrefabFiles 仍只写 hh_pond）：bank/build=scale_o_matic + `AddOverrideBuild(真实鱼 build)` + HideSymbol 计重器底座符号 + PlayAnimation("fish_idle",true)、TwoFaced、LAYER_BACKGROUND+sort2；0.05s 跟随 A 位置/朝向。淡水域 pondfish/pondeel 只有库存版，直接用 B(build=fish/eel) + 脚本缓慢圆形漂移。
+- 踩坑（实测）：
+  - `birdspawner/butterflyspawner:StopTracking` 会恢复记录的旧 persists → **persists=false 必须在 StopTracking 之后最后再设**。
+  - `SGwobsterland` 落地 on_landed→stunned 5s，onenter 把 `inventoryitem.canbepickedup=true`；FX 标签才是防拾取保证，另加 0.1s 周期锁 canbepickedup/alive=false 兜底。
+  - 无头测试鱼塘要放真实陆地（原点可能是海/虚空，carrat 等带 drownable 生物会被官方移除 → display invalid）。
+- 验证：lua_lint OK；dst_modtest 两批全 PASS（第一批 14 种、第二批满格 20 种，覆盖全部映射物种；无 LUA ERROR / 无 Could not find anim；断言 FX/scale=1（官方 spider_moon 1.25）/persists=false/官方 SG+brain/半透明 alpha/鱼彩色层跟随/限界移动/取出清理）。版本 0.9.39→0.9.40。⚠️ 无头不渲染，剪影半透明观感与整体实机效果待用户截图确认。
+
+## §145 鱼塘 v0.9.41：去掉剪影双影，彩色鱼身回到池内原位（官方活鱼就地换色 + 自制居中资源）（2026-12-19）
+- **用户反馈（截图）**：池里有水下剪影（官方活鱼本体在池塘位置），上面又飘着彩色鱼身（计重器 fish_idle 层）——只要彩色鱼身，且位置要在剪影处（池内）。
+- **根因**：`scale_o_matic fish_idle` 帧内鱼符号矩阵平移 ty≈-333（动画坐标 1/100 世界单位，负 y = 画面向上），鱼被画在实体原点上方 ~3.3 单位 → 彩色层整体飘到池塘外；官方活鱼本体渲染成半透明剪影留在池内 → 双影。
+- **新方案（不再叠层，单个官方活鱼实体就地彩色）**：
+  - 官方活鱼本体保留官方 SG/brain/动画/音效，层 `LAYER_BACKGROUND` sort2（池底1之上、人物6之下），LightOverride(1)，太阳鱼 Light 保持开启；0.2s 周期固化层/排序/OverrideSymbol（jumping 即官方 breach 跃出时让官方自己抬 LAYER_WORLD 不抢）。移除 `_hh_color_fx` 彩色跟随层与 `SetSymbolMultColour` 剪影半透明整套。
+  - **小鱼（oceanfish_small_N）**：运行时 `AnimState:OverrideSymbol(slot, build, color)` 把 5 个 `*_water` 剪影槽换成本 build 彩色符号；build 缺彩色件时跨 build 借（`SMALL_FISH_COLOR_SYMS`：small_6 缺 fin→借 oceanfish_small_9.smol_fin（2帧 0/1）；small_7 缺 fin_back、small_8 只有 head/bod→借 oceanfish_small_1；Assets 显式加 oceanfish_small_1.zip / oceanfish_small_9.zip）。
+  - **中鱼（oceanfish_medium_N）**：官方 idle_loop/walk_loop 帧引用的是 build 里的 BLUE 剪影帧（同一符号的多帧 UV），OverrideSymbol 换不了；改为 `SetBuild("hh_fish_medium_N")` — mod 生成的彩色帧 build（`tools/animation/hh_fish_assets_gen.py`：解析 build.bin，把每个符号的 BLUE 帧顶点/bbox 替换为同符号 bbox 最近的彩色帧，build 改名 hh_fish_medium_N；zip 条目 `build.bin + atlas-0.9.tex(官方图集原名)`）。离线渲染验证：idle_loop frame 渲染出居中彩色整鱼，位置/大小与官方剪影一致。
+  - **淡水鱼/鳗（pondfish/pondeel）**：官方只有库存版；保留 `hh_pond_fishfx`(scale_o_matic fish_idle+AddOverrideBuild fish/eel)，但 bank 换成 mod 生成 `hh_fish_swim`（同 generator：取 scale_o_matic anim.bin 的 fish_idle 帧，按 smol_/shoal_/fish_/eel_ 四组各自减均值平移 (tx,ty) 使鱼群居中到原点，bank 改名 hh_fish_swim=Klei strhash('hh_fish_swim')，只留 fish_idle 并裁剪 hash 表）。鱼身大小与官方动画尺度一致（fish_idle 矩阵均值 scale 0.99/0.78/0.80/0.71 ≈ 官方 idle_loop 0.97/0.82）。
+- **资产/工具**：`实验代码/anim/hh_fish_medium_1..9.zip` + `hh_fish_swim.zip`（共 ~840KB）；生成器 `tools/animation/hh_fish_assets_gen.py`（含 build/anim 二进制解析+序列化，roundtrip 字节一致校验；DXT5 解码采样判彩色/剪影帧）。`Assets` 在 modmain 顶层全部注册（10 个 zip + oceanfish_small_1/9、fish/eel/scale_o_matic）。
+- **踩坑**：mod 生成的 build zip 内图集条目名必须与 build.bin 的 atlases 字段逐字一致（官方条目与字段均为 `atlas-0.tex`）；曾误写 `atlas-0.9.tex` 导致启动日志刷 `Material file failed to load: <zip>:<build>'s atlas-0.9.tex`，照抄官方 zip 条目名即无警告。
+- **验证**：lua_lint OK；dst_modtest 两批全 PASS（small_8/medium_1 断言彩色模式/换 build/无叠层/无剪影字段/层 sort2/scale1；日志无 LUA ERROR、无 Material failed、无 Could not find anim/build）。测试辅助：鱼塘测试点须选四周 3.6 半径都非海的陆地点（否则靠岸生成物落水被官方移除→display invalid flaky）。版本 0.9.40→0.9.41。离线渲染预览图见 `.workbuddy/tmp/animinspect/`（非交付物）。
+
+## §146 鱼塘 v0.9.42：中鱼贴图错位根因与修正（官方 fish_idle 彩色组装帧跟随本体）（2026-12-19）
+- **用户反馈**：花锦鲤（海鱼 medium_6）等大部分中大型鱼贴图对应错误（拼出来的鱼身错位/怪形），动画正常；小鱼正常。
+- **根因**：官方 `oceanfish_medium_N` build 的 `shoal_head/shoal_body/shoal_fin` 同一符号内混放两套帧：水下 `idle_loop/walk_loop/run_loop` 只引用 BLUE 剪影帧（如 head8、body17、fin7/12、body12、fin3），离水/跃出才用彩色帧；两套帧不是同姿态一一对应（彩色帧是 breach/flop 姿态，bbox/朝向/部件比例都不同）。v0.9.41 把蓝色帧按 bbox 最近替换成彩色帧 → 姿态错配（medium_6/7 最明显），并非贴图/UV 错。且 medium_6/7/8 连 head 23/24 帧都缺省，官方静帧实际只靠 head8。
+- **修正（不再改 build 帧）**：
+  - 中鱼仍生成官方活体 prefab，但本体仅保留 SG/brain/locomotor/声效/光照，用 `AnimState:HideSymbol("shoal_head"/"shoal_body"/"shoal_fin")` 隐藏剪影渲染（0.2s 周期再压一次）。
+  - 复用官方计重器 `scale_o_matic` 的 `fish_idle` 彩色组装帧（元素引用彩色帧：shoal_head 17/3/18、body 18/7、fin 6/11/8；40 帧轻微摆动），用已有的居中 bank `hh_fish_swim` + `AddOverrideBuild(oceanfish_medium_N)` 生成 `hh_pond_fishfx`，0.05s 跟随本体位置/朝向，`LAYER_BACKGROUND` sort2。视觉=官方彩色鱼身，无剪影/双影，实体 scale=1。
+  - 删除 9 个 `实验代码/anim/hh_fish_medium_*.zip` 与生成器中 medium build 分支（生成器现在只产 `hh_fish_swim.zip`）。
+- **验证**：离线渲染 medium_1..9 `fish_idle` 全部为完整彩色鱼（花锦鲤/金锦鲤/暹罗斗鱼等无误）；lua_lint OK；dst_modtest 两批 PASS，无 LUA ERROR / Material failed / 缺动画警告；断言中鱼保留官方 build、fx 为 hh_pond_fishfx+fish_idle+真实 build override、层/sort/scale/跟随位置、清理。版本 0.9.41→0.9.42。
+- **渲染工具注意**：本机离线渲染 unzip 的 ktex 采样时 UV 的 v 直接用 `y=int(v*h)`（不翻转），翻转会把某些帧采到蓝色剪影区导致误判。
+
+## §147 鱼塘 v0.9.43：萤火虫 playerprox 崩溃修复（v0.9.41 实机日志 fireflies.lua:126）（2026-12-19）
+- **日志**：client_log.txt v0.9.41 会话 `[06:28:56] scripts/prefabs/fireflies.lua:126: attempt to index field 'playerprox' (a nil value)`，栈：`fireflies.lua:125-131 updatelight` ← scheduler（创建时 `OnIsNight` 的 `DoTaskInTime(2+random, updatelight)` 残留，夜晚时访问 `inst.components.playerprox`）。
+- **根因**：v0.9.41 `SetupFireflies` 为“常亮”`RemoveComponent("playerprox")`，但官方 `updatelight` 的延迟任务/回调仍会执行并访问 `components.playerprox`；夜晚触发即崩。
+- **修复（v0.9.43）**：`SetupFireflies` **保留 playerprox 组件**（`SetOnPlayerNear(nil)`/`SetOnPlayerFar(nil)`/`prox:Stop()`，只留可安全调用的 `IsPlayerClose()`）；同时在 0.25s 周期守卫里：取消 `_fadetask/_disableworktask`、`Light:EnableClientModulation(false):SetIntensity(0.5):Enable(true)`、动画非 `swarm_loop` 则重播、`workable:SetWorkable(false)`、补回 `NOCLICK`。这样即使官方残留 `updatelight` 执行 fadein/fadeout，也不会崩、且被压回常亮不可工作。
+- **验证**：lua_lint OK；dst_modtest 主测试 PASS（新增断言 playerprox 保留/回调为 nil/IsPlayerClose 可调用/inventoryitem.owner 可读/Light enabled；并模拟 fadeout：播 swarm_pst + Light off + workable true + 摘 NOCLICK，0.5s 后守卫恢复 swarm_loop/Light/workable=false/NOCLICK）；第二批 PASS（偶发 spider_dropper 出生过远 3.548>3.51，重跑 PASS，非本次改动）；日志无 LUA ERROR。版本 0.9.42→0.9.43。

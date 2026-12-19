@@ -3,16 +3,16 @@ local function en_zh(en, zh)
 end
 
 name = en_zh("H-Pond", "H-生态缸")
-version = "0.9.17"
+version = "0.9.43"
 
 local ver_line = "V" .. version .. "\n"
 local en_desc = ver_line .. [[
 󰀅 Raise fish in hot spring
-󰀂 Solid models, no silhouette
+󰀂 Official creatures, zero resize
 ]]
 local zh_desc = ver_line .. [[
 󰀅 温泉可圈养鱼虾鳗
-󰀂 实体展示，不是剪影
+󰀂 官方生物原样入住
 ]]
 description = en_zh(en_desc, zh_desc)
 

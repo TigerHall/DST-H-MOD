@@ -22,8 +22,10 @@ local function fn()
     inst.AnimState:SetBuild("moonglasspool_tile")
     inst.AnimState:PlayAnimation("idle", true)
     inst.AnimState:SetOrientation(ANIM_ORIENTATION.OnGround)
+    -- 照搬勋章澄澈泥泉层序（constructs_legion.lua:694-695）：
+    -- 池底 sort1、鱼 sort2、水面特效 sort3、人物波纹 sort4
     inst.AnimState:SetLayer(LAYER_BACKGROUND)
-    inst.AnimState:SetSortOrder(3)
+    inst.AnimState:SetSortOrder(1)
     inst.AnimState:SetLightOverride(0.25)
 
     inst.MiniMapEntity:SetIcon("grotto_pool_big.png")
@@ -54,8 +56,47 @@ local function fn()
     return inst
 end
 
+-- 淡水鱼/鳗彩色视觉层：居中版 fish_idle bank（hh_fish_swim，mod 生成，鱼身画在实体原点），
+-- 真实鱼 build 由 AddOverrideBuild 叠入；仅作视觉展示（FX 标签），位置由展示逻辑驱动。
+local fx_assets = {
+    Asset("ANIM", "anim/hh_fish_swim.zip"),
+}
+
+local function fishfx_fn()
+    local inst = CreateEntity()
+
+    inst.entity:AddTransform()
+    inst.entity:AddAnimState()
+    inst.entity:AddNetwork()
+
+    inst.AnimState:SetBank("hh_fish_swim")
+    inst.AnimState:SetBuild("scale_o_matic")
+    inst.AnimState:PlayAnimation("fish_idle", true)
+    inst.AnimState:SetLayer(LAYER_BACKGROUND)
+    inst.AnimState:SetSortOrder(2)
+    inst.Transform:SetTwoFaced()
+
+    inst:AddTag("FX")
+    inst:AddTag("NOCLICK")
+    inst:AddTag("NOBLOCK")
+    inst:AddTag("notarget")
+    inst:AddTag("untrappable")
+    inst:AddTag("hh_pond_fishfx")
+
+    inst.entity:SetPristine()
+    if not TheWorld.ismastersim then
+        return inst
+    end
+
+    inst.persists = false
+    inst.entity:SetCanSleep(false)
+
+    return inst
+end
+
 -- 用最初能正常放置的官方 hermithotspring placer（bank/build/anim 全同），
 -- 只把 prefab 产物换成我们的 hh_pond
 return Prefab("hh_pond", fn, assets),
+    Prefab("hh_pond_fishfx", fishfx_fn, fx_assets),
     MakePlacer("hh_pond_placer", "hermithotspring", "hermithotspring", "placer",
         true, nil, nil, nil, 90)

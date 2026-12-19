@@ -2,7 +2,7 @@
 
 > 本目录由 `tools/sync_expert_team.py` 自动生成，请勿手改；改权威源后重跑同步。
 > 权威源：`~/.workbuddy/plugins/marketplaces/my-experts/plugins/dst-mod-expert/`
-> 镜像版本：**2.3.2** ｜ 同步时间：2026-12-17 14:03:24 ｜ 文件数：30
+> 镜像版本：**2.3.2** ｜ 同步时间：2026-12-19 23:46:31 ｜ 文件数：30
 
 ## 可调用的专家
 

@@ -16,6 +16,12 @@
 ### 数据只读
 - `~/Documents/Klei/DoNotStarveTogether/` 是存档/用户数据根目录，**只读**，不得写/移/删；排查结论写项目 `.workbuddy/memory/`
 
+### 诊断日志工作流（用户 2026-12-19 明确要求）
+- **诊断开关默认保持打开**：AI 测试/排查时直接打开诊断（如 `HH_FORCE_DIAG=true`），不要让用户自己去改代码开关
+- **日志 AI 自己读**：诊断输出由 AI 直接读 `client_log.txt` / server log，不要让用户复制日志发来；用户只负责"测试 + 反馈现象（截图/症状）"
+- **存档上传时才关**：只有当用户明确说"要存档/上传"时，才把诊断开关关掉（避免诊断输出污染正式版）
+- 诊断输出要节流（如每 2s 一次）+ 带版本标记（如 `LO=1`），防止刷屏（曾一次刷 19 万条）
+
 ### modinfo description 风格（用户强制，所有 mod 通用）
 - **第一行只放版本号**（`V`..version），独占一行；**换行后**每行以 PUA 饥荒图标开头 + 简短功能点（一行一个功能）
 - 中英双语 `L and (英文) or (中文)`，两边版本号 + 同一套图标；图标用 U+F0000 段（查 `dst-icon-glyphs.md`，不猜）
@@ -82,6 +88,8 @@
 - 专家包 skill 有 2 个（`dst-mod-dev`、`专家包版本管理与上传避坑`），agent frontmatter 已补齐两者声明
 - 改专家包后跑 `python tools/sync_expert_team.py`：默认同步后**自动 git 提交**（只带专家团/脚本/hook/README/.gitignore，无变更跳过）；`--no-commit` 只同步不提交；hook 已带该参数防递归。可选 `--install-hook` 启用提交前同步+暂存（本机尚未启用）
 - `专家团/` 与 `专家团/README.md` 都是生成物，不要手改；README/AGENTS.md 是手写
+
+- **hh 鱼塘 v0.9.43（2026-12-19）**：展示体=官方 prefab 本体不改尺寸（不 SetScale）、FX 标签防拾取；保留官方 SG 音效/动画，用 `GLOBAL.Class(GLOBAL.Brain)`+官方 `Wander` 限界小脑 + 官方 locomotor 驱动（海鱼必须 `pathcaps=nil`）；鸟 SGbird 包 `sg.GoToState` 拦 flyaway；鱼彩色单鱼（层 LAYER_BACKGROUND sort2）：小鱼 OverrideSymbol *_water→彩色符号（缺件借 oceanfish_small_1/9）；中鱼水下帧只有蓝色剪影（彩色帧是离水姿态，换帧必错位）→ HideSymbol 隐藏本体渲染 + `hh_pond_fishfx`（居中 bank `hh_fish_swim` 的 fish_idle + AddOverrideBuild 真实 build）0.05s 跟随；淡水鱼/鳗同用 `hh_fish_swim` fish_idle。生成器 `tools/animation/hh_fish_assets_gen.py` 只产 `hh_fish_swim.zip`。萤火虫必须保留 playerprox（只清回调+Stop，0.25s 守卫压回常亮），移除会崩 fireflies.lua:126。细节见 verified-api-calls §144-§147。
 
 ## 详细历史
 - 日志见 `.workbuddy/memory/2026-*.md`（按日归档），本文件只保留跨会话必用结论。
