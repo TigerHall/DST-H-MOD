@@ -3021,3 +3021,20 @@ none 项在没有选中宝石时 `active=true`，于是 `(false) or true = true`
 ## 别 RemoveComponent("playerprox") 来让官方 prefab 常亮（2026-12-19）
 - 官方 fireflies.lua 的 `updatelight` 在 `DoTaskInTime`/playerprox 回调里会访问 `inst.components.playerprox:IsPlayerClose()`；移除 playerprox 后夜晚必崩 `fireflies.lua:126: attempt to index field 'playerprox' (a nil value)`。
 - 正解：保留 playerprox 组件，置空 `onnear/onfar` 并 `Stop()` 其任务，仅让 `IsPlayerClose()` 可调用；再用周期守卫压回常亮状态（取消 `_fadetask/_disableworktask`、Light on/intensity、swarm_loop、workable false、NOCLICK）。
+
+## 世界实体 AnimState 的半透明/水下滤镜（2026-12-19）
+- `AnimState:SetMultColour(r,g,b,a)` 对世界实体有效（a<1 真实半透明）；`AnimState:GetMultColour()` 返回 r,g,b,a 四值。
+- 给鱼加水下感：淡蓝乘色 + alpha~0.8 直接乘到同一张贴图上，比另起一层同形状实体简单且无重影/不同步。
+
+## 放大世界建筑/鱼塘：Transform:SetScale + 摆放参数同步（2026-12-19）
+- 建筑 prefab 在 fn 顶部（AddTransform 后、SetPristine 前）`inst.Transform:SetScale(s,s,s)` 即可双端放大渲染；Light radius、_dd_rad、SetDeploySmartRadius、摆放预览 prefab（AddPrefabPostInit 同 scale）、摆放净空检测半径、生物活动/生成范围都要同倍率提升，否则出现鱼游出池外/预览与实际不符/只能贴在空地上。
+
+## 生物触边不要直接 Teleport（2026-12-20）
+- 池塘限界把 `Physics:Teleport`/硬转向改为 `locomotor:GoToPoint(Vector3(target), nil, false)`（目标=自身扇区锚点，夹在池内 ≤0.72R），官方 SG 会自动播 walk/run 动画与脚步声走回；加 1.4s 冷却防每 tick 重设路径。
+- 配黄金角扇区锚点（`_hh_home` 绕池分散、局部 maxdist 0.36R）可从根上避免聚在池心与频繁触边；展示体槽位用 pond 自增计数（mod 槽位不随删除重置）。
+- 测试数字断言浮点倍率（2.6*1.5）注意 `3.9000000000000004 ~= 3.9`，用 `math.abs(x-y)<1e-6`。
+
+## 鱼塘范围/透明度调参记录（2026-12-20）
+- 1.5x 池塘水内缘实际比 2.6*1.5 估算大；活动范围取 3.5*POND_SCALE（鱼 5.25）/3.9*POND_SCALE（飞 5.85）才铺满水面。
+- 锚点外移（0.42~0.74R）+ 绝对局部巡游（0.32R/0.24R）可避免鱼群缩在池心；边界靠 GoToPoint 自然回游承接越界。
+- `FISH_WATER_TINT` alpha 0.64 太透，0.76 兼顾水下蒙版与鱼身颜色；蓝调乘色 {0.52,0.76,1.0}。

@@ -3180,3 +3180,34 @@ end
 - **根因**：v0.9.41 `SetupFireflies` 为“常亮”`RemoveComponent("playerprox")`，但官方 `updatelight` 的延迟任务/回调仍会执行并访问 `components.playerprox`；夜晚触发即崩。
 - **修复（v0.9.43）**：`SetupFireflies` **保留 playerprox 组件**（`SetOnPlayerNear(nil)`/`SetOnPlayerFar(nil)`/`prox:Stop()`，只留可安全调用的 `IsPlayerClose()`）；同时在 0.25s 周期守卫里：取消 `_fadetask/_disableworktask`、`Light:EnableClientModulation(false):SetIntensity(0.5):Enable(true)`、动画非 `swarm_loop` 则重播、`workable:SetWorkable(false)`、补回 `NOCLICK`。这样即使官方残留 `updatelight` 执行 fadein/fadeout，也不会崩、且被压回常亮不可工作。
 - **验证**：lua_lint OK；dst_modtest 主测试 PASS（新增断言 playerprox 保留/回调为 nil/IsPlayerClose 可调用/inventoryitem.owner 可读/Light enabled；并模拟 fadeout：播 swarm_pst + Light off + workable true + 摘 NOCLICK，0.5s 后守卫恢复 swarm_loop/Light/workable=false/NOCLICK）；第二批 PASS（偶发 spider_dropper 出生过远 3.548>3.51，重跑 PASS，非本次改动）；日志无 LUA ERROR。版本 0.9.42→0.9.43。
+
+## §148 鱼塘 v0.9.44：鱼身叠淡蓝半透明水下滤镜（SetMultColour 乘色+alpha）（2026-12-19）
+- 用户要求：彩色鱼再叠一层半透明，有在水里的感觉。
+- 实现：`FISH_WATER_TINT = {0.70, 0.86, 1.0, 0.80}`，`ApplyFishWaterTint(AnimState)` 调 `SetMultColour(r,g,b,a)`（世界实体 AnimState 的 alpha 真实生效：颜色乘上冷蓝色 + 20% 透明，池底透出、无第二个实体/无重影/无需同步动画）。
+  - 覆盖三处：`SetupOceanFish` 对本体的设置与 0.2s 固化任务（小鱼本体直接用）、`SetupFishFx`（中鱼彩色 fx 与淡水鱼/鳗 fx 共用）。
+  - 对外导出 `GLOBAL.HH_POND.FISH_WATER_TINT` 便于测试/微调；想更淡/更浓只改这一个表。
+- 验证：`GetMultColour()` 返回 4 值（r,g,b,a）可读；lua_lint OK；dst_modtest 两批 PASS（断言 tint 冷蓝且 0<a<1，小鱼本体、中鱼 fx、淡水鱼 fx 的 GetMultColour 与 tint 一致）；日志无 LUA ERROR。版本 0.9.43→0.9.44。
+
+## §149 鱼塘 v0.9.45：池塘整体放大 1 倍（2 倍尺寸），活动范围/摆放/灯光同步（2026-12-19）
+- 用户：鱼塘直接放大1倍，鱼活动范围更大更舒展。
+- 改动：
+  - `hh_pond.lua`：`POND_SCALE=2`，prefab fn 里 `inst.Transform:SetScale(2,2,2)`（AddTransform 后、SetPristine 前，双端生效）；`Light:SetRadius(0.9*2=1.8)`；`_dd_rad.placer=4.6*2=9.2`；`SetDeploySmartRadius(2*2=4)`；池底 AnimState 不变（自然放大贴图）。鱼/小动物实体**不 SetScale**（仍 1，官方 spider_moon 1.25 原样）。
+  - `modmain.lua`：`POND_SCALE=2`；`DISPLAY_RANGE=2.6*2=5.2`、`AIR_RANGE=3.1*2=6.2`（生成半径/游动距/边界守卫/鸟转向全按 range 比例自动放大）；`POND_PLACE_RADIUS=4.6*2=9.2`；`AddPrefabPostInit("hh_pond_placer")` 把摆放预览同步 `Transform:SetScale(2,2,2)`；导出 `POND_SCALE/POND_PLACE_RADIUS`。
+- 验证：lua_lint OK；dst_modtest 两批 PASS（新增 pond scale=2、_dd_rad=9.2、placer scale=2、DISPLAY_RANGE=5.2/AIR_RANGE=6.2/POND_PLACE_RADIUS=9.2 断言；测试找陆地净空 3.6→7.2 以适配大摆放尺寸；生物 scale=1/1.25 断言保持；日志无 LUA ERROR）。版本 0.9.44→0.9.45。
+
+## §150 鱼塘 v0.9.46：池塘 1.5 倍、蒙版加强、扇区分散巡游、触边自然走回（2026-12-19/20）
+- 用户：贴图范围太大改原版与2倍的中间值；鱼游动分散点；叠加蒙版再强一点；发光飞虫/发光蟹触边瞬移改为复用动画自然往回。
+- 改动：
+  - `POND_SCALE=1.5`（hh_pond.lua 与 modmain）：池塘 Transform scale 1.5、Light 1.35、_dd_rad.placer=6.9、DeploySmartRadius 3、摆放预览 scale1.5；`DISPLAY_RANGE=3.9`、`AIR_RANGE=4.65`、`POND_PLACE_RADIUS=6.9`。
+  - 蒙版加强：`FISH_WATER_TINT = {0.52, 0.76, 1.0, 0.64}`（更蓝更透，覆盖小鱼本体/中鱼 fx/淡水鱼 fx）。
+  - 分散巡游：展示体按 pond `_hh_display_slot` 递增取黄金角扇区 `GetSectorAnchor`（角度 slot*2.39996+0.55，半径 0.46~0.70R，出生 jitter ±0.06R）；每条 `_hh_home`=扇区锚点，Wander 局部范围 `_hh_range=range*0.36`、`_hh_wander_dist=range*0.28`；淡水鱼 drift 围绕扇区锚点局部游（半径 0.06~0.30R，夹在 0.86R）；小鸟/萤火虫出生位置同样黄金角分散。
+  - 触边自然返回：`SetupBoundaryGuard` 删去 `Physics:Teleport`+硬转向；每 0.35s 检查，出 `range*1.02` 时 `locomotor:GoToPoint(Vector3(扇区锚点/最多0.72R), nil, false)`，1.4s 冷却；官方 SG 收 locomote 播 walk/run 动画与音效（lightflier/SGlightflier AddWalkStates、lightcrab/SGlightcrab AddWalkStates+脚步循环）自然走回。
+- 验证：lua_lint OK；dst_modtest 三套全 PASS：主测试（新增 1.5x 缩放/范围/摆放、扇区锚点覆盖池塘四象限断言）、边界专项 test4（把发光蟹/发光飞虫挪到 1.10R：0.12s 后仍在 >1.02R 不瞬移；1.3s 后自然走回 <1.10R-0.05）、第二批全物种；日志无 LUA ERROR。版本 0.9.45→0.9.46。
+
+## §151 鱼塘 v0.9.47：活动范围扩大（5.25/5.85）、鱼蒙版减透明（alpha 0.64→0.76）（2026-12-20）
+- 用户（截图：1.5x 池塘约 6 地皮，鱼挤在池心、太透明）：贴图大小保持；鱼别太透明；鱼和其他生物活动范围太小。
+- 改动（modmain）：
+  - `DISPLAY_RANGE = 3.5 * POND_SCALE = 5.25`、`AIR_RANGE = 3.9 * POND_SCALE = 5.85`（原先 3.9/4.65），贴近池水内缘；边界守卫/生成/巡游/鸟转向都按 range 自动放大。
+  - `FISH_WATER_TINT` 蓝调乘色保持 {0.52,0.76,1.0}，alpha 0.64→**0.76**（减少透底，仍保留半透明水下蒙版）。
+  - 扇区锚点半径 0.46+0.24x → **0.42+0.32x**（0.42~0.74R），出生 jitter 0.06R→0.05R；Wander 局部 `_hh_range=0.36R→0.32R`、`_hh_wander_dist=0.28R→0.24R`（绝对距离随 R 增大：局部 1.68 / 步长 1.26），鱼分布更靠池子外圈并覆盖全池。
+- 验证：lua_lint OK；dst_modtest 主测试/边界 test4/第二批全 PASS（范围数值 5.25/5.85、tint alpha>=0.70、四象限锚点、触边自然走回）；日志无 LUA ERROR。版本 0.9.46→0.9.47。

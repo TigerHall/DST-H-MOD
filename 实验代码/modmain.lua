@@ -86,13 +86,23 @@ end
 --   尺寸：不调用 SetScale —— 全部保持官方原始大小
 --   不交互：FX 标签即被 playercontroller 的目标筛选排除（拾取/攻击/捕虫网/陷阱都搜不到）
 ----------------------------------------------------------------------
-local DISPLAY_RANGE = 2.6
-local AIR_RANGE = 3.1
+-- 池塘整体放大（取原版与 2 倍的中间值 1.5 倍）：活动/生成/游动距离随池塘一起放大
+local POND_SCALE = 1.5
+-- 活动范围加大到贴近池水边缘（鱼 5.25 / 飞行 5.85），水里更舒展不挤在池心
+local DISPLAY_RANGE = 3.5 * POND_SCALE
+local AIR_RANGE = 3.9 * POND_SCALE
 local FX_TAGS = { "FX", "NOCLICK", "NOBLOCK", "notarget", "untrappable" }
 
 -- 层序（照搬勋章澄澈泥泉）：池底 sort1 / 彩色鱼 sort2 / 人物波纹 sort4
 local FISH_LAYER = GLOBAL.LAYER_BACKGROUND
 local FISH_SORT = 2
+
+-- 水下蒙版：给彩色鱼贴图叠一层更明显的蓝调 + 半透明（SetMultColour 直接乘到鱼贴图像素：
+-- 颜色偏冷、alpha<1 让池底透出来）；小鱼本体 / 中鱼彩色 fx / 淡水鱼 fx 统一用
+local FISH_WATER_TINT = { 0.52, 0.76, 1.0, 0.76 }
+local function ApplyFishWaterTint(animstate)
+    animstate:SetMultColour(FISH_WATER_TINT[1], FISH_WATER_TINT[2], FISH_WATER_TINT[3], FISH_WATER_TINT[4])
+end
 
 -- 淡水鱼只有库存 prefab（官方无活体）：用官方 fish/eel build 在计重器帧上展示彩色鱼
 local FISHFX_BUILD = {
@@ -218,10 +228,27 @@ local function CancelDisplayTasks(e)
     end
 end
 
-local function PickSpawnPos(cx, cz, range)
-    local a = math.random() * math.pi * 2
-    local r = range * (0.15 + 0.6 * math.random())
+-- 黄金角分散：每条展示体按槽位落在池塘不同方位的扇区，出生点和巡游锚点都分散开，
+-- 避免全部挤在池心；每个扇区只在自己的局部范围巡游。
+local GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))
+local function GetSectorAnchor(cx, cz, range, slot)
+    local s = slot or 1
+    local a = s * GOLDEN_ANGLE + 0.55
+    local r = range * (0.42 + 0.32 * (((s * 0.61803398875) % 1)))
     return cx + math.cos(a) * r, cz + math.sin(a) * r
+end
+local function PickSpawnPos(cx, cz, range, slot)
+    local ax, az = GetSectorAnchor(cx, cz, range, slot)
+    local jitter = range * 0.05
+    local x = ax + (math.random() * 2 - 1) * jitter
+    local z = az + (math.random() * 2 - 1) * jitter
+    local dx, dz = x - cx, z - cz
+    local d = math.sqrt(dx * dx + dz * dz)
+    local maxr = range * 0.86
+    if d > maxr and d > 0 then
+        x, z = cx + dx / d * maxr, cz + dz / d * maxr
+    end
+    return x, z, ax, az
 end
 
 ----------------------------------------------------------------------
@@ -258,40 +285,56 @@ local function GetPondBrainClass()
     return POND_BRAIN_CLASS
 end
 
--- 边界守卫：越过 1.15 倍范围就拉回池内 0.75 处并转向池心
+-- 边界守卫：碰到池边不瞬移，改用官方 locomotor:GoToPoint 走回自己的扇区锚点
+-- （官方 SG 收 locomote 事件自动播 walk/run 动画和脚步声，自然往回走）
 local function SetupBoundaryGuard(e, cx, cz, range)
-    local lim = range * 1.15
-    AddDisplayTask(e, e:DoPeriodicTask(0.5, function(ent)
+    local edge = range * 1.02
+    AddDisplayTask(e, e:DoPeriodicTask(0.35, function(ent)
         if not ent:IsValid() then
             return
         end
         local x, _, z = ent.Transform:GetWorldPosition()
         local dx, dz = x - cx, z - cz
         local d2 = dx * dx + dz * dz
-        if d2 > lim * lim then
-            local d = math.sqrt(d2)
-            local nx, nz = cx + dx / d * range * 0.75, cz + dz / d * range * 0.75
-            if ent.components.locomotor ~= nil then
-                ent.components.locomotor:StopMoving()
+        local now = GLOBAL.GetTime()
+        if d2 > edge * edge then
+            if ent._hh_return_at ~= nil and now < ent._hh_return_at then
+                return
             end
-            if ent.Physics ~= nil then
-                ent.Physics:Teleport(nx, 0, nz)
-            else
-                ent.Transform:SetPosition(nx, 0, nz)
+            local tx, tz = cx, cz
+            if ent._hh_home ~= nil then
+                tx, tz = ent._hh_home.x, ent._hh_home.z
             end
-            ent.Transform:SetRotation(math.atan2(-(cz - nz), (cx - nx)) * GLOBAL.RADIANS)
+            -- 回家目标若还贴边，收回到池内 0.72R 处，保证往池内走
+            local hdx, hdz = tx - cx, tz - cz
+            local hd = math.sqrt(hdx * hdx + hdz * hdz)
+            local max_home = range * 0.72
+            if hd > max_home and hd > 0 then
+                tx, tz = cx + hdx / hd * max_home, cz + hdz / hd * max_home
+            end
+            local loco = ent.components.locomotor
+            if loco ~= nil and loco.GoToPoint ~= nil then
+                loco:GoToPoint(GLOBAL.Vector3(tx, 0, tz), nil, false)
+                ent._hh_return_at = now + 1.4
+            elseif d2 > 0 then
+                -- 无 locomotor 理论不会走到这：保底回池内
+                local d = math.sqrt(d2)
+                ent.Transform:SetPosition(cx + dx / d * range * 0.6, 0, cz + dz / d * range * 0.6)
+            end
+        else
+            ent._hh_return_at = nil
         end
     end))
 end
 
-local function SetupConfinedBrain(e, cx, cz, range)
+local function SetupConfinedBrain(e, cx, cz, range, home_x, home_z)
     -- 官方海鱼/飞虫默认 pathcaps 只允许海洋寻路；展示在陆地池子上改成陆地寻路
     if e.components.locomotor ~= nil then
         e.components.locomotor.pathcaps = nil
     end
-    e._hh_home = GLOBAL.Vector3(cx, 0, cz)
-    e._hh_range = range
-    e._hh_wander_dist = range * 0.45
+    e._hh_home = GLOBAL.Vector3(home_x or cx, 0, home_z or cz)
+    e._hh_range = range * 0.32
+    e._hh_wander_dist = range * 0.24
     e:SetBrain(GetPondBrainClass())
     SetupBoundaryGuard(e, cx, cz, range)
 end
@@ -311,17 +354,26 @@ local function SetupFishFx(fx, fish_build)
     fx.AnimState:SetLayer(FISH_LAYER)
     fx.AnimState:SetSortOrder(FISH_SORT)
     fx.AnimState:SetLightOverride(1)
-    fx.AnimState:SetMultColour(1, 1, 1, 1)
+    ApplyFishWaterTint(fx.AnimState)
     fx.Transform:SetTwoFaced()
     fx._hh_fish_build = fish_build
 end
 
--- 淡水鱼/鳗（官方只有库存版）：彩色 fish_idle + 脚本圆形缓慢游动
-local function SetupFishDrift(fx, cx, cz, range)
+-- 淡水鱼/鳗（官方只有库存版）：彩色 fish_idle + 脚本缓慢游动（围绕自己的扇区锚点）
+local function SetupFishDrift(fx, cx, cz, range, home_x, home_z)
+    home_x = home_x or cx
+    home_z = home_z or cz
     local function pick()
         local a = math.random() * math.pi * 2
-        local r = range * (0.15 + 0.7 * math.random())
-        return cx + math.cos(a) * r, cz + math.sin(a) * r
+        local r = range * (0.06 + 0.24 * math.random())
+        local x, z = home_x + math.cos(a) * r, home_z + math.sin(a) * r
+        local dx, dz = x - cx, z - cz
+        local d = math.sqrt(dx * dx + dz * dz)
+        local maxr = range * 0.86
+        if d > maxr and d > 0 then
+            x, z = cx + dx / d * maxr, cz + dz / d * maxr
+        end
+        return x, z
     end
     local tx, tz = pick()
     local heading = 0
@@ -373,14 +425,14 @@ end
 --         AddOverrideBuild(真实鱼 build)）跟随本体位置/朝向展示
 --   层序：LAYER_BACKGROUND + sort2（池底之上、人物之下），只显示一个彩色鱼身
 ----------------------------------------------------------------------
-local function SetupOceanFish(e, prefab, cx, cz, range)
+local function SetupOceanFish(e, prefab, cx, cz, range, home_x, home_z)
     -- 官方活鱼睡觉（OnEntitySleep）会被官方删掉；展示体不休眠并覆盖回调
     e.OnEntityWake = function() end
     e.OnEntitySleep = function() end
     -- 先换掉官方大脑（它已在 prefab 里启动），再移除大脑/展示不用的组件
-    e._hh_home = GLOBAL.Vector3(cx, 0, cz)
-    e._hh_range = range
-    e._hh_wander_dist = range * 0.45
+    e._hh_home = GLOBAL.Vector3(home_x or cx, 0, home_z or cz)
+    e._hh_range = range * 0.32
+    e._hh_wander_dist = range * 0.24
     e:SetBrain(GetPondBrainClass())
     for _, c in ipairs({
         "oceanfishable", "herdmember", "weighable", "eater", "knownlocations",
@@ -435,7 +487,7 @@ local function SetupOceanFish(e, prefab, cx, cz, range)
         ApplySmallFishColor(e, build)
     end
     e.AnimState:SetLightOverride(1)
-    e.AnimState:SetMultColour(1, 1, 1, 1)
+    ApplyFishWaterTint(e.AnimState)
     if e.Light ~= nil then
         e.Light:Enable(true)
     end
@@ -449,7 +501,7 @@ local function SetupOceanFish(e, prefab, cx, cz, range)
             return
         end
         ent.AnimState:SetLightOverride(1)
-        ent.AnimState:SetMultColour(1, 1, 1, 1)
+        ApplyFishWaterTint(ent.AnimState)
         if ent.Light ~= nil then
             ent.Light:Enable(true)
         end
@@ -635,7 +687,9 @@ local function MakeDisplay(inst, item)
     local kind = GetDisplayKind(prefab)
     local cx, _, cz = inst.Transform:GetWorldPosition()
     local range = GetDisplayRange(prefab)
-    local px, pz = PickSpawnPos(cx, cz, range)
+    inst._hh_display_slot = (inst._hh_display_slot or 0) + 1
+    local slot = inst._hh_display_slot
+    local px, pz, ax, az = PickSpawnPos(cx, cz, range, slot)
 
     -- 淡水鱼/鳗：官方只有库存版，用彩色计重器鱼帧展示
     if kind == "fishfx" then
@@ -647,7 +701,7 @@ local function MakeDisplay(inst, item)
         fx.entity:SetCanSleep(false)
         SetupFishFx(fx, FISHFX_BUILD[prefab])
         fx.Transform:SetPosition(px, 0, pz)
-        SetupFishDrift(fx, cx, cz, range)
+        SetupFishDrift(fx, cx, cz, range, ax, az)
         return fx
     end
 
@@ -670,7 +724,7 @@ local function MakeDisplay(inst, item)
     end
 
     if kind == "oceanfish" then
-        SetupOceanFish(e, prefab, cx, cz, range)
+        SetupOceanFish(e, prefab, cx, cz, range, ax, az)
     elseif kind == "fireflies" then
         SetupFireflies(e)
     elseif kind == "bird" then
@@ -679,7 +733,7 @@ local function MakeDisplay(inst, item)
         if prefab == "lightflier" then
             SetupLightFlier(e)
         end
-        SetupConfinedBrain(e, cx, cz, range)
+        SetupConfinedBrain(e, cx, cz, range, ax, az)
     end
     -- 世界管理器（birdspawner/butterflyspawner）的 StopTracking 会恢复旧 persists，最后再压 false
     e.persists = false
@@ -814,7 +868,7 @@ end
 ----------------------------------------------------------------------
 -- 建造入口
 ----------------------------------------------------------------------
-local POND_PLACE_RADIUS = 4.6
+local POND_PLACE_RADIUS = 4.6 * POND_SCALE
 local function CanPlacePond(pt)
     local x, _, z = pt:Get()
     local map = GLOBAL.TheWorld.Map
@@ -839,6 +893,13 @@ local function CanPlacePond(pt)
     end
     return map:IsSurroundedByLandNoDocks(x, 0, z, POND_PLACE_RADIUS)
 end
+
+-- 摆放预览（官方 hermithotspring placer）同步放大，预览大小与实际池塘一致
+AddPrefabPostInit("hh_pond_placer", function(inst)
+    if inst.Transform ~= nil then
+        inst.Transform:SetScale(POND_SCALE, POND_SCALE, POND_SCALE)
+    end
+end)
 
 AddRecipe2(
     "hh_pond",
@@ -875,11 +936,14 @@ GLOBAL.HH_POND = {
     IsFlying = function(prefab)
         return FLYING_PREFABS[prefab] == true
     end,
+    POND_SCALE = POND_SCALE,
+    POND_PLACE_RADIUS = POND_PLACE_RADIUS,
     DISPLAY_RANGE = DISPLAY_RANGE,
     AIR_RANGE = AIR_RANGE,
     FX_TAGS = FX_TAGS,
     FISH_LAYER = FISH_LAYER,
     FISH_SORT = FISH_SORT,
+    FISH_WATER_TINT = FISH_WATER_TINT,
     FISHFX_BUILD = FISHFX_BUILD,
     MEDIUM_FISH_SYMS = MEDIUM_FISH_SYMS,
 }

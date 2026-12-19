@@ -3,7 +3,7 @@ local function en_zh(en, zh)
 end
 
 name = en_zh("H-Pond", "H-生态缸")
-version = "0.9.43"
+version = "0.9.47"
 
 local ver_line = "V" .. version .. "\n"
 local en_desc = ver_line .. [[

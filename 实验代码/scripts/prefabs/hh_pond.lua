@@ -6,6 +6,8 @@ local assets = {
 }
 
 local LIGHT_R, LIGHT_G, LIGHT_B = 227 / 255, 227 / 255, 227 / 255
+-- 池塘整体放大倍数（原版与 2 倍之间取中间值 1.5；鱼活动范围同步放大）
+local POND_SCALE = 1.5
 
 local function fn()
     local inst = CreateEntity()
@@ -16,6 +18,8 @@ local function fn()
     inst.entity:AddMiniMapEntity()
     inst.entity:AddLight()
     inst.entity:AddNetwork()
+
+    inst.Transform:SetScale(POND_SCALE, POND_SCALE, POND_SCALE)
 
     -- 只复用官方大洞穴池的池底水面，不带上面的月岩/玻璃碎片子物体
     inst.AnimState:SetBank("moonglasspool_tile")
@@ -33,14 +37,14 @@ local function fn()
     inst.Light:SetColour(LIGHT_R, LIGHT_G, LIGHT_B)
     inst.Light:SetIntensity(0.5)
     inst.Light:SetFalloff(0.6)
-    inst.Light:SetRadius(0.9)
+    inst.Light:SetRadius(0.9 * POND_SCALE)
 
     inst:AddTag("structure")
     inst:AddTag("hh_pond")
     inst:AddTag("ignoremouseover") -- 摆放时鼠标压在池面上不挡放置
     -- 名字用 STRINGS.NAMES.HH_POND（modmain 里设为「鱼塘」），不再冒充玻璃绿洲
-    inst._dd_rad = { placer = 4.6 } -- 勋章 pond_l_mud 同款：给摆放排他检测用
-    inst:SetDeploySmartRadius(2)
+    inst._dd_rad = { placer = 4.6 * POND_SCALE } -- 勋章 pond_l_mud 同款：给摆放排他检测用（随池塘放大）
+    inst:SetDeploySmartRadius(2 * POND_SCALE)
     -- 不要物理碰撞：玩家可以走到池边打开容器；建筑不叠放交给配方 testfn 判定
     MakeSnowCoveredPristine(inst)
 
